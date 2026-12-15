@@ -1,0 +1,8 @@
+# Sanal ortam ve önbellekler (Kesinlikle yüklenmez)
+venv/
+__pycache__/
+*.pyc
+
+# Yerel veritabanı ve ortam şifre dosyaları
+chroma_db/
+.env
