@@ -1,4 +1,7 @@
+import io
+import xml.etree.ElementTree as ET
 from pathlib import Path
+
 import pandas as pd
 import plotly.express as px
 import streamlit as st
@@ -20,15 +23,164 @@ if not RESULTS_CSV.exists():
 
 df = pd.read_csv(RESULTS_CSV)
 
-# Sol menüde filtreleme
-st.sidebar.header("Filtreler")
-configs = ["Tümü"] + sorted(df["Config"].unique().tolist())
-selected_config = st.sidebar.selectbox("Chunk Ayarı Seç", configs)
+# Sol menüde filtreleme (Okunabilir etiketler + doğru sayısal sıralama)
+CONFIG_LABELS = {
+    "Tümü": "Tümü (Tüm Ayarları Karşılaştır)",
+    "200t_ov0": "200 Token — Örtüşmesiz (Overlap Yok)",
+    "200t_ov20": "200 Token — %10 Örtüşmeli (20 Token Overlap)",
+    "500t_ov0": "500 Token — Örtüşmesiz (Overlap Yok)",
+    "500t_ov50": "500 Token — %10 Örtüşmeli (50 Token Overlap)",
+    "1000t_ov0": "1000 Token — Örtüşmesiz (Overlap Yok)",
+    "1000t_ov100": "1000 Token — %10 Örtüşmeli (100 Token Overlap)",
+}
 
+# Sayısal olarak 200 -> 500 -> 1000 sırasıyla diz
+ordered_keys = [
+    k for k in ["200t_ov0", "200t_ov20", "500t_ov0", "500t_ov50", "1000t_ov0", "1000t_ov100"]
+    if k in df["Config"].unique()
+]
+configs = ["Tümü"] + ordered_keys
+
+st.sidebar.header("Filtreler")
+selected_config = st.sidebar.selectbox(
+    "Chunk Ayarı Seç",
+    configs,
+    format_func=lambda x: CONFIG_LABELS.get(x, x),
+)
+
+# Chunk ayarı filtresi
 if selected_config != "Tümü":
     df_filtered = df[df["Config"] == selected_config].copy()
 else:
     df_filtered = df.copy()
+
+# Grafiklerle birebir eşleşen sabit renk paleti
+DB_COLORS = {
+    "PGVector": "#636EFA",
+    "Qdrant": "#EF553B",
+    "ChromaDB": "#00CC96",
+}
+
+available_dbs = ["PGVector", "Qdrant", "ChromaDB"]
+
+# Seçim durumunu session_state içinde tut
+if "selected_dbs" not in st.session_state:
+    st.session_state.selected_dbs = available_dbs.copy()
+
+st.sidebar.markdown("### Veritabanı Seç")
+
+for db in available_dbs:
+    if db not in df["Veritabanı"].unique():
+        continue
+
+    color = DB_COLORS[db]
+    is_selected = db in st.session_state.selected_dbs
+
+    col_label, col_btn = st.sidebar.columns([2.2, 1.1])
+
+    with col_label:
+        if is_selected:
+            st.markdown(
+                f"""
+                <div style="
+                    display:flex; align-items:center; gap:8px;
+                    padding:6px 10px; border-radius:8px;
+                    background-color:{color}22; border:1px solid {color};
+                    color:#ffffff; font-size:14px; font-weight:600;
+                    margin-top:2px;">
+                    <span style="width:10px; height:10px; border-radius:50%; background:{color}; display:inline-block;"></span>
+                    <span>{db}</span>
+                    <span style="color:{color}; margin-left:auto;">✓</span>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+        else:
+            st.markdown(
+                f"""
+                <div style="
+                    display:flex; align-items:center; gap:8px;
+                    padding:6px 10px; border-radius:8px;
+                    background-color:#ffffff0a; border:1px solid #444;
+                    color:#888; font-size:14px;
+                    margin-top:2px;">
+                    <span style="width:10px; height:10px; border-radius:50%; background:#555; display:inline-block;"></span>
+                    <span>{db}</span>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+    with col_btn:
+        if is_selected:
+            if st.button("Kaldır", key=f"rm_{db}", use_container_width=True):
+                st.session_state.selected_dbs.remove(db)
+                st.rerun()
+        else:
+            if st.button("Ekle", key=f"add_{db}", use_container_width=True):
+                st.session_state.selected_dbs.append(db)
+                st.rerun()
+
+selected_dbs = st.session_state.selected_dbs
+
+if not selected_dbs:
+    st.warning("Lütfen sol menüden en az bir veritabanı ekleyin.")
+    st.stop()
+
+df_filtered = df_filtered[df_filtered["Veritabanı"].isin(selected_dbs)].copy()
+
+# --- Sol Panel: Dışa Aktarım Butonları (INT-02) ---
+st.sidebar.divider()
+st.sidebar.markdown("### Dışa Aktar (INT-02)")
+
+# 1. CSV
+csv_bytes = df_filtered.to_csv(index=False).encode("utf-8-sig")
+st.sidebar.download_button(
+    label="CSV İndir",
+    data=csv_bytes,
+    file_name="ragbench_results.csv",
+    mime="text/csv",
+    use_container_width=True,
+)
+
+# 2. XLSX
+excel_buf = io.BytesIO()
+with pd.ExcelWriter(excel_buf, engine="openpyxl") as writer:
+    df_filtered.to_excel(writer, index=False, sheet_name="Results")
+st.sidebar.download_button(
+    label="XLSX İndir",
+    data=excel_buf.getvalue(),
+    file_name="ragbench_results.xlsx",
+    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    use_container_width=True,
+)
+
+# 3. JSON
+json_bytes = df_filtered.to_json(orient="records", force_ascii=False, indent=2).encode("utf-8")
+st.sidebar.download_button(
+    label="JSON İndir",
+    data=json_bytes,
+    file_name="ragbench_results.json",
+    mime="application/json",
+    use_container_width=True,
+)
+
+# 4. XML
+xml_root = ET.Element("results")
+for _, row in df_filtered.iterrows():
+    rec = ET.SubElement(xml_root, "record")
+    for col in df_filtered.columns:
+        tag = str(col).replace(" ", "_").replace("(", "").replace(")", "").replace("@", "_at_")
+        el = ET.SubElement(rec, tag)
+        el.text = str(row[col])
+xml_bytes = ET.tostring(xml_root, encoding="utf-8", xml_declaration=True)
+st.sidebar.download_button(
+    label="XML İndir",
+    data=xml_bytes,
+    file_name="ragbench_results.xml",
+    mime="application/xml",
+    use_container_width=True,
+)
 
 # Üst özet kartları
 fastest_search = df_filtered.loc[df_filtered["Ort. Arama (ms)"].idxmin()]
@@ -53,6 +205,7 @@ with left:
         x="Config" if selected_config == "Tümü" else "Veritabanı",
         y="Yazma (sn)",
         color="Veritabanı",
+        color_discrete_map=DB_COLORS,
         barmode="group",
         text="Yazma (sn)",
         title="Toplu Yazma Süresi (sn) — Düşük olan daha iyi",
@@ -67,6 +220,7 @@ with right:
         x="Config" if selected_config == "Tümü" else "Veritabanı",
         y="Ort. Arama (ms)",
         color="Veritabanı",
+        color_discrete_map=DB_COLORS,
         barmode="group",
         text="Ort. Arama (ms)",
         title="Ortalama Arama Gecikmesi (ms) — Düşük olan daha iyi",
@@ -88,6 +242,7 @@ fig_acc = px.bar(
     x="Metrik",
     y="Skor",
     color="Veritabanı",
+    color_discrete_map=DB_COLORS,
     facet_col="Config" if selected_config == "Tümü" and len(df_filtered["Config"].unique()) <= 3 else None,
     barmode="group",
     title="Arama Doğruluk Skorları (Yüksek olan daha iyi)",
