@@ -1,14 +1,16 @@
-import time
+import csv
+from collections import defaultdict
+from pathlib import Path
+from typing import Dict, List
+
 import psycopg
-from typing import List, Dict
 
-from chunker import chunk_document
+from chunker import CHUNK_CONFIGS, chunk_document
 from embedder import BGEM3Embedder
-from vector_dbs import PGVectorStore, QdrantStore, ChromaStore, DB_CONFIG
 from metrics import precision_at_k, recall_at_k, reciprocal_rank
+from vector_dbs import ChromaStore, DB_CONFIG, PGVectorStore, QdrantStore
 
-# SmartestQA gerçek verilerinden çıkarılan örnek test soruları
-# (anahtar_kelime ile doğru doc_id'ler otomatik eşleştirilir)
+# SmartestQA gerçek verilerinden çıkarılan test soruları
 TEST_QUERIES = [
     {"query": "En büyük tablo hangisidir ve boyutu kaç MB?", "match_keyword": "logs"},
     {"query": "Koşular günün hangi saatlerinde zirve yapıyor?", "match_keyword": "yogun_saatler"},
@@ -17,59 +19,64 @@ TEST_QUERIES = [
     {"query": "Hangi indeksler tanımlanmış?", "match_keyword": "indexler"},
 ]
 
+RESULTS_CSV = Path("benchmark_results.csv")
 
-def load_documents(limit: int = 100) -> List[Dict]:
-    """PostgreSQL source_document tablosundan gerçek kayıtları çeker."""
+
+def load_grouped_documents() -> List[Dict]:
+    """
+    PostgreSQL source_document tablosundaki 830 satırı çeker ve
+    her Excel sayfasını (title bazında) tek bir anlamlı döküman olarak birleştirir.
+    """
     with psycopg.connect(**DB_CONFIG) as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
                 SELECT doc_id, version, title, body
                 FROM source_document
-                ORDER BY doc_id ASC
-                LIMIT %s;
-                """,
-                (limit,),
+                ORDER BY doc_id ASC;
+                """
             )
             rows = cur.fetchall()
-    return [
-        {"doc_id": r[0], "version": r[1], "title": r[2], "body": r[3]}
-        for r in rows
-    ]
 
+    grouped = defaultdict(list)
+    for doc_id, version, title, body in rows:
+        sheet_name = title.split(" - Satır")[0].strip()
+        grouped[sheet_name].append(body.strip())
 
-def run_benchmark():
-    print("1) Veritabanından gerçek dökümanlar çekiliyor...")
-    docs = load_documents(limit=150)
-    print(f"   {len(docs)} döküman yüklendi.")
-
-    print("2) Dökümanlar parçalanıyor (chunk_size=200, overlap=0)...")
-    all_chunks = []
-    for doc in docs:
-        chunks = chunk_document(
-            doc_id=doc["doc_id"],
-            doc_version=doc["version"],
-            body=doc["body"],
-            config_id=1,
-            chunk_size=200,
-            overlap=0,
+    docs = []
+    for idx, (title, bodies) in enumerate(sorted(grouped.items()), start=1):
+        full_body = f"Sayfa: {title}\n\n" + "\n".join(bodies)
+        docs.append(
+            {
+                "doc_id": idx,
+                "version": 1,
+                "title": title,
+                "body": full_body,
+            }
         )
-        all_chunks.extend(chunks)
-    print(f"   Toplam {len(all_chunks)} parça (chunk) üretildi.")
+    return docs
 
-    print("3) BAAI/bge-m3 ile vektörler üretiliyor...")
-    embedder = BGEM3Embedder()
-    texts = [c["chunk_text"] for c in all_chunks]
-    vectors, emb_time = embedder.embed_texts(texts, batch_size=16)
-    print(f"   {len(vectors)} vektör {emb_time} saniyede üretildi.")
+
+def run_full_benchmark():
+    print("1) Veritabanındaki 830 satır sayfa bazında birleştiriliyor...")
+    docs = load_grouped_documents()
+    print(f"   Toplam {len(docs)} sayfa-dökümanı oluşturuldu.")
 
     # Test sorularının doğru doc_id (gold) kümesini belirle
     for tq in TEST_QUERIES:
         kw = tq["match_keyword"].lower()
         tq["gold_ids"] = {
-            d["doc_id"] for d in docs
+            d["doc_id"]
+            for d in docs
             if kw in d["title"].lower() or kw in d["body"].lower()
         }
+
+    print("2) BAAI/bge-m3 modeli ve test sorusu vektörleri hazırlanıyor...")
+    embedder = BGEM3Embedder()
+    query_vectors = {}
+    for tq in TEST_QUERIES:
+        q_vec, _ = embedder.embed_query(tq["query"])
+        query_vectors[tq["query"]] = q_vec
 
     stores = {
         "PGVector": PGVectorStore(),
@@ -77,38 +84,79 @@ def run_benchmark():
         "ChromaDB": ChromaStore(),
     }
 
-    print("\n4) Veritabanlarına yazma ve arama testleri başlıyor...\n")
-    collection = "chunks_200_nov"
+    all_results = []
     k = 5
 
-    print(f"{'Veritabanı':<12} | {'Yazma(sn)':<10} | {'Ort.Arama(ms)':<14} | {'P@5':<8} | {'R@5':<8} | {'MRR':<8}")
-    print("-" * 74)
+    for cfg in CHUNK_CONFIGS:
+        cfg_id = cfg["config_id"]
+        chunk_size = cfg["chunk_size"]
+        overlap = cfg["overlap"]
+        collection = cfg["collection_name"]
+        label = f"{chunk_size}t_ov{overlap}"
 
-    for db_name, store in stores.items():
-        write_s = store.upsert_chunks(collection, all_chunks, vectors)
+        print(f"\n--- Config {cfg_id}/6: {collection} (size={chunk_size}, overlap={overlap}) ---")
 
-        latencies = []
-        p_scores, r_scores, mrr_scores = [], [], []
+        all_chunks = []
+        for doc in docs:
+            chunks = chunk_document(
+                doc_id=doc["doc_id"],
+                doc_version=doc["version"],
+                body=doc["body"],
+                config_id=cfg_id,
+                chunk_size=chunk_size,
+                overlap=overlap,
+            )
+            all_chunks.extend(chunks)
+        print(f"   Toplam {len(all_chunks)} parça (chunk) üretildi.")
 
-        for tq in TEST_QUERIES:
-            if not tq["gold_ids"]:
-                continue
-            q_vec, _ = embedder.embed_query(tq["query"])
-            hits, latency_ms = store.search(collection, q_vec, top_k=k)
-            retrieved_ids = [h["doc_id"] for h in hits]
+        texts = [c["chunk_text"] for c in all_chunks]
+        vectors, emb_time = embedder.embed_texts(texts, batch_size=32)
+        print(f"   {len(vectors)} vektör {emb_time} sn'de üretildi.")
 
-            latencies.append(latency_ms)
-            p_scores.append(precision_at_k(retrieved_ids, tq["gold_ids"], k))
-            r_scores.append(recall_at_k(retrieved_ids, tq["gold_ids"], k))
-            mrr_scores.append(reciprocal_rank(retrieved_ids, tq["gold_ids"]))
+        for db_name, store in stores.items():
+            write_s = store.upsert_chunks(collection, all_chunks, vectors)
 
-        avg_lat = round(sum(latencies) / len(latencies), 2) if latencies else 0
-        avg_p = round(sum(p_scores) / len(p_scores), 4) if p_scores else 0
-        avg_r = round(sum(r_scores) / len(r_scores), 4) if r_scores else 0
-        avg_mrr = round(sum(mrr_scores) / len(mrr_scores), 4) if mrr_scores else 0
+            latencies, p_scores, r_scores, mrr_scores = [], [], [], []
+            for tq in TEST_QUERIES:
+                if not tq["gold_ids"]:
+                    continue
+                q_vec = query_vectors[tq["query"]]
+                hits, latency_ms = store.search(collection, q_vec, top_k=k)
+                retrieved_ids = [h["doc_id"] for h in hits]
 
-        print(f"{db_name:<12} | {write_s:<10} | {avg_lat:<14} | {avg_p:<8} | {avg_r:<8} | {avg_mrr:<8}")
+                latencies.append(latency_ms)
+                p_scores.append(precision_at_k(retrieved_ids, tq["gold_ids"], k))
+                r_scores.append(recall_at_k(retrieved_ids, tq["gold_ids"], k))
+                mrr_scores.append(reciprocal_rank(retrieved_ids, tq["gold_ids"]))
+
+            row = {
+                "Config": label,
+                "Collection": collection,
+                "Chunk Size": chunk_size,
+                "Overlap": overlap,
+                "Chunk Count": len(all_chunks),
+                "Veritabanı": db_name,
+                "Yazma (sn)": write_s,
+                "Ort. Arama (ms)": round(sum(latencies) / len(latencies), 2) if latencies else 0,
+                "P@5": round(sum(p_scores) / len(p_scores), 4) if p_scores else 0,
+                "R@5": round(sum(r_scores) / len(r_scores), 4) if r_scores else 0,
+                "MRR": round(sum(mrr_scores) / len(mrr_scores), 4) if mrr_scores else 0,
+                "Embed (sn)": emb_time,
+            }
+            all_results.append(row)
+            print(
+                f"   [{db_name:<8}] Yazma: {row['Yazma (sn)']:<7} sn | "
+                f"Arama: {row['Ort. Arama (ms)']:<6} ms | "
+                f"P@5: {row['P@5']} | R@5: {row['R@5']} | MRR: {row['MRR']}"
+            )
+
+    if all_results:
+        with open(RESULTS_CSV, mode="w", newline="", encoding="utf-8") as f:
+            writer = csv.DictWriter(f, fieldnames=list(all_results[0].keys()))
+            writer.writeheader()
+            writer.writerows(all_results)
+        print(f"\nTüm sonuçlar '{RESULTS_CSV}' dosyasına kaydedildi.")
 
 
 if __name__ == "__main__":
-    run_benchmark()
+    run_full_benchmark()
