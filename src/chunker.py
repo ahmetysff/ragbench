@@ -1,6 +1,7 @@
 import hashlib
 import uuid
 from typing import List, Dict
+from transformers import AutoTokenizer
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 
@@ -13,6 +14,22 @@ CHUNK_CONFIGS = [
     {"config_id": 5, "chunk_size": 1000, "overlap": 0, "strategy": "non_overlapping", "collection_name": "chunks_1000_nov"},
     {"config_id": 6, "chunk_size": 1000, "overlap": 100, "strategy": "overlapping", "collection_name": "chunks_1000_ov"},
 ]
+
+_TOKENIZER = None
+
+
+def get_tokenizer(model_name: str = "BAAI/bge-m3"):
+    """BAAI/bge-m3 tokenizer'ını tek seferlik belleğe yükler."""
+    global _TOKENIZER
+    if _TOKENIZER is None:
+        _TOKENIZER = AutoTokenizer.from_pretrained(model_name)
+    return _TOKENIZER
+
+
+def count_tokens(text: str) -> int:
+    """Metnin gerçek BGE-M3 token sayısını döner."""
+    tokenizer = get_tokenizer()
+    return len(tokenizer.encode(text, add_special_tokens=False))
 
 
 def compute_content_hash(text: str) -> str:
@@ -35,18 +52,16 @@ def chunk_document(
     overlap: int,
 ) -> List[Dict]:
     """
-    Verilen döküman metnini belirtilen ayarlara göre parçalar.
+    Verilen döküman metnini gerçek token sayısına göre parçalar.
     """
     if not body or not body.strip():
         return []
 
-    # Not: Başlangıçta karakter bazlı değil yaklaşık token (kelime) oranıyla
-    # hızlı test için length_function olarak len kullanılır.
-    # İstenirse AutoTokenizer ile kesin token sayımı eklenebilir.
     splitter = RecursiveCharacterTextSplitter(
         chunk_size=chunk_size,
         chunk_overlap=overlap,
-        separators=["\n\n", "\n", ". ", " ", ""],
+        length_function=count_tokens,
+        separators=["\n\n", "\n", " | ", ". ", " ", ""],
     )
 
     chunks = splitter.split_text(body)
@@ -59,7 +74,7 @@ def chunk_document(
             "doc_version": doc_version,
             "chunk_index": idx,
             "chunk_text": text,
-            "token_count": len(text.split()),  # Yaklaşık kelime/token sayısı
+            "token_count": count_tokens(text),
             "content_hash": compute_content_hash(text),
         })
 
@@ -68,11 +83,11 @@ def chunk_document(
 
 if __name__ == "__main__":
     sample_text = (
-        "RagBench projesi farklı parçalama stratejilerini ve vektör veritabanlarını "
-        "karşılaştırmak için tasarlanmıştır. PostgreSQL 16 ile PGVector, Qdrant ve "
-        "ChromaDB üzerinde HNSW indeksleri kullanılarak hız ve doğruluk ölçümleri yapılır."
-    ) * 5
+        "Kaynak Sayfa: 07_tablo_hacim_kullanim | tablo: logs | satir: 643436 | "
+        "boyut: 208 MB | aciklama: Uygulama loglari surekli eklenip siliniyor."
+    ) * 15
 
     output = chunk_document(doc_id=1, doc_version=1, body=sample_text, config_id=1, chunk_size=200, overlap=0)
     print(f"Toplam parça sayısı: {len(output)}")
-    print("İlk parça örneği:", output[0])
+    print(f"İlk parça token sayısı: {output[0]['token_count']}")
+    print("İlk parça örneği:", output[0]["chunk_text"][:120], "...")

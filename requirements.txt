@@ -19,3 +19,4 @@ typer==0.15.1
 python-dotenv==1.0.1
 pyarrow<18.0.0
 psycopg[binary]
+plotly
