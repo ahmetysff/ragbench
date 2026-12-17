@@ -13,12 +13,12 @@ st.set_page_config(
 )
 
 st.title("📊 RagBench: Vektör Veritabanı & Chunk Stratejisi Paneli")
-st.caption("SmartestQA veri seti (830 döküman, 6 chunk ayarı, `BAAI/bge-m3` 1024-d vektörler)")
+st.caption("SmartestQA CSV veri seti (436 kayıt, 80 soru, 6 chunk ayarı, 3 tekrar, `BAAI/bge-m3` 1024-d vektörler)")
 
 RESULTS_CSV = Path("benchmark_results.csv")
 
 if not RESULTS_CSV.exists():
-    st.warning("`benchmark_results.csv` henüz bulunamadı. Önce terminalde `python src/runner.py` komutunu çalıştırın.")
+    st.warning("`benchmark_results.csv` henüz bulunamadı. Önce terminalde `python src/cli.py run` komutunu çalıştırın.")
     st.stop()
 
 df = pd.read_csv(RESULTS_CSV)
@@ -181,6 +181,14 @@ st.sidebar.download_button(
     mime="application/xml",
     use_container_width=True,
 )
+
+# Şirket hedefleri
+if "p95 Arama (ms)" in df_filtered.columns:
+    target_cols = st.columns(2)
+    best_recall = df_filtered["R@5"].max()
+    worst_p95 = df_filtered["p95 Arama (ms)"].max()
+    target_cols[0].metric("Recall@5 hedefi (>= 0.80)", f"{best_recall:.3f}", "ulaşıldı" if best_recall >= 0.80 else "ulaşılamadı")
+    target_cols[1].metric("p95 hedefi (< 300 ms)", f"{worst_p95:.1f} ms", "sağlandı" if worst_p95 < 300 else "aşıldı")
 
 # Üst özet kartları
 fastest_search = df_filtered.loc[df_filtered["Ort. Arama (ms)"].idxmin()]
