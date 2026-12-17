@@ -14,10 +14,10 @@ RESULTS_CSV = ROOT_DIR / "benchmark_results.csv"
 
 def get_conn():
     import psycopg
-    try:
-        from src.vector_dbs import DB_CONFIG
-    except ModuleNotFoundError:
-        from vector_dbs import DB_CONFIG
+    if __package__:
+        from .db_config import DB_CONFIG
+    else:
+        from db_config import DB_CONFIG
     return psycopg.connect(**DB_CONFIG, autocommit=True)
 
 
@@ -73,6 +73,146 @@ def cmd_load(args):
     print(f"[TAMAM] {loaded} satır sp_import_document ile işlendi ({errors} hata).")
 
 
+
+def import_portable_queries(conn, items):
+
+    if not items:
+        raise ValueError("Bos soru listesi.")
+
+    source_file = "ogrenci_metinler_temiz.csv"
+
+    with conn.transaction():
+
+        conn.execute("SET LOCAL lock_timeout = '10s'")
+
+        conn.execute(
+            "LOCK TABLE query_set IN SHARE ROW EXCLUSIVE MODE"
+        )
+
+        rows = conn.execute("""
+            SELECT title, doc_id, body
+            FROM source_document
+            WHERE source_file = %s
+              AND is_deleted = FALSE
+        """, (source_file,)).fetchall()
+
+        sources = {
+            title: (doc_id, body.strip())
+            for title, doc_id, body in rows
+        }
+
+        if len(sources) != len(rows):
+            raise ValueError("Tekrarlanan kaynak ID.")
+
+        prepared = []
+        seen = set()
+
+        for item in items:
+
+            source_ids = item.get("relevant_ids")
+
+            if (
+                not isinstance(source_ids, list)
+                or len(source_ids) != 1
+            ):
+                raise ValueError(
+                    "Her soru icin tek kaynak bekleniyor."
+                )
+
+            if item.get("is_impossible", False):
+                raise ValueError(
+                    "Bu CSV soru seti cevaplanabilir olmali."
+                )
+
+            source_id = source_ids[0].strip()
+
+            if source_id not in sources:
+                raise ValueError(
+                    f"Kaynak bulunamadi: {source_id}"
+                )
+
+            doc_id, body = sources[source_id]
+
+            question = item["question"].strip()
+            gold_text = item.get("gold_text")
+
+            if not question or question in seen:
+                raise ValueError(
+                    "Bos veya tekrarlanan soru."
+                )
+
+            seen.add(question)
+
+            if not gold_text or body.count(gold_text) != 1:
+                raise ValueError(
+                    f"Gold text hatasi: {source_id}"
+                )
+
+            prepared.append((
+                question,
+                doc_id,
+                gold_text,
+                False
+            ))
+
+        existing = conn.execute("""
+            SELECT
+                q.question,
+                q.gold_doc_id,
+                q.gold_text,
+                q.is_impossible
+            FROM query_set q
+            JOIN source_document s
+              ON s.doc_id = q.gold_doc_id
+            WHERE s.source_file = %s
+        """, (source_file,)).fetchall()
+
+        normalized = [
+            (q.strip(), doc_id, text, impossible)
+            for q, doc_id, text, impossible in existing
+        ]
+
+        if normalized:
+
+            if (
+                len(normalized) == len(prepared)
+                and set(normalized) == set(prepared)
+            ):
+                print(
+                    f"[OK] {len(prepared)} soru zaten mevcut. "
+                    "Tekrar eklenmedi."
+                )
+
+                return 0
+
+            raise ValueError(
+                "Mevcut CSV soru seti farkli. "
+                "Kayitlar korunuyor."
+            )
+
+        with conn.cursor() as cur:
+
+            cur.executemany("""
+                INSERT INTO query_set (
+                    question,
+                    gold_doc_id,
+                    gold_text,
+                    is_impossible
+                )
+                VALUES (%s, %s, %s, %s)
+            """, prepared)
+
+            if cur.rowcount != len(prepared):
+                raise RuntimeError("Eksik soru eklendi.")
+
+    print(
+        f"[OK] {len(prepared)} soru "
+        "yerel kaynaklara eslestirildi."
+    )
+
+    return len(prepared)
+
+
 def cmd_queries(args):
     """Soru setini JSON veya XLSX dosyasından query_set tablosuna yükler (INT-03)."""
     import pandas as pd
@@ -89,6 +229,17 @@ def cmd_queries(args):
     else:
         print("[HATA] Yalnızca .json veya .xlsx dosyaları desteklenir.")
         sys.exit(1)
+
+    if (
+        isinstance(items, list)
+        and items
+        and any("relevant_ids" in item for item in items)
+    ):
+
+        with get_conn() as conn:
+            import_portable_queries(conn, items)
+
+        return
 
     with get_conn() as conn:
         for item in items:
@@ -117,7 +268,7 @@ def cmd_index(args):
         sys.exit(res.returncode)
 
 
-def cmd_sync(args):
+def cmd_sync_excel(args):
     """PostgreSQL vector_sync durumunu kontrol eder (Sorgu 3)."""
     since = args.since or "tüm zamanlar"
     print(f"[INFO] Senkronizasyon durumu kontrol ediliyor (since={since})...")
@@ -141,6 +292,68 @@ def cmd_sync(args):
     else:
         for r in rows:
             print(f"  {r[0]:10s} | {r[1]:16s} | indexed={r[2]} stale={r[3]} deleted={r[4]} failed={r[5]}")
+
+
+
+def cmd_sync(args):
+    """CSV ve Excel senkronizasyon islemleri - FR-06, FR-11."""
+
+    if args.since is not None:
+
+        if args.excel:
+            raise SystemExit(
+                "HATA: --since yalnizca CSV icin destekleniyor."
+            )
+
+        try:
+            parsed = datetime.strptime(
+                args.since, "%Y-%m-%d"
+            )
+
+            if parsed.strftime("%Y-%m-%d") != args.since:
+                raise ValueError()
+
+        except ValueError:
+            raise SystemExit(
+                "HATA: Tarih formati YYYY-MM-DD olmali."
+            )
+
+    if args.excel:
+        print("[INFO] Excel senkronizasyon durumu")
+        return cmd_sync_excel(args)
+
+    script = ROOT_DIR / "src" / "sync_csv.py"
+
+    if not script.is_file():
+        raise SystemExit("HATA: sync_csv.py bulunamadi.")
+
+    mode = "--apply" if args.apply else "--check"
+
+    print("=" * 65, flush=True)
+    print("RAGBENCH CSV SYNCHRONIZATION", flush=True)
+    print("Mod:", mode, flush=True)
+    print("=" * 65, flush=True)
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-u",
+            "-X",
+            "faulthandler",
+            str(script),
+            mode,
+            *(
+                ["--since", args.since]
+                if args.since else []
+            )
+        ],
+        cwd=ROOT_DIR
+    )
+
+    if result.returncode != 0:
+        raise SystemExit(result.returncode)
+
+    print("[OK] CLI sync tamamlandi.", flush=True)
 
 
 def cmd_run(args):
@@ -228,8 +441,37 @@ def build_parser():
     p_idx.add_argument("--db", default="chroma,qdrant,pgvector", help="Virgülle ayrılmış DB listesi")
     p_idx.set_defaults(func=cmd_index)
 
-    p_sync = sub.add_parser("sync", help="vector_sync durumunu kontrol eder")
-    p_sync.add_argument("--since", default=None, help="Başlangıç tarihi (YYYY-AA-GG)")
+    p_sync = sub.add_parser(
+        "sync",
+        help="CSV senkronizasyonu ve Excel durum kontrolu"
+    )
+
+    sync_mode = p_sync.add_mutually_exclusive_group()
+
+    sync_mode.add_argument(
+        "--check",
+        action="store_true",
+        help="CSV degisikliklerini kontrol eder"
+    )
+
+    sync_mode.add_argument(
+        "--apply",
+        action="store_true",
+        help="CSV degisikliklerini uygular"
+    )
+
+    sync_mode.add_argument(
+        "--excel",
+        action="store_true",
+        help="Excel vector_sync durumunu listeler"
+    )
+
+    p_sync.add_argument(
+        "--since",
+        default=None,
+        help="Baslangic tarihi YYYY-MM-DD, Turkiye saati"
+    )
+
     p_sync.set_defaults(func=cmd_sync)
 
     p_run = sub.add_parser("run", help="Benchmark deneyini çalıştırır")

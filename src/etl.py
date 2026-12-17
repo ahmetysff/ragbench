@@ -2,13 +2,10 @@ import os
 import pandas as pd
 import psycopg
 
-DB_CONFIG = {
-    "host": "localhost",
-    "port": 5432,
-    "dbname": "ragbench",
-    "user": "postgres",
-    "password": "password",
-}
+if __package__:
+    from .db_config import DB_CONFIG
+else:
+    from db_config import DB_CONFIG
 
 EXCEL_PATH = "data/smartestqa_db_odev_1.xlsx"
 

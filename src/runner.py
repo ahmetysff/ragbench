@@ -56,6 +56,92 @@ def load_grouped_documents() -> List[Dict]:
         )
     return docs
 
+def load_grouped_csv_documents() -> List[Dict]:
+    """
+    CSV kayıtlarını kaynak türüne göre gruplar.
+    Gerçek grup kimliklerini PostgreSQL'den alır.
+    """
+
+    with psycopg.connect(**DB_CONFIG) as conn:
+        with conn.cursor() as cur:
+
+            cur.execute(
+                """
+                SELECT doc_id, source_table, version
+                FROM csv_document_group
+                ORDER BY doc_id;
+                """
+            )
+
+            group_info = {
+                source_table: {
+                    "doc_id": doc_id,
+                    "version": version
+                }
+                for doc_id, source_table, version in cur.fetchall()
+            }
+
+            cur.execute(
+                """
+                SELECT doc_id, version, title, body, source_table
+                FROM source_document
+                WHERE source_file = %s
+                  AND is_deleted = FALSE
+                ORDER BY doc_id ASC;
+                """,
+                ("ogrenci_metinler_temiz.csv",)
+            )
+
+            rows = cur.fetchall()
+
+    grouped = defaultdict(list)
+
+    for doc_id, version, title, body, source_table in rows:
+        grouped[source_table].append({
+            "doc_id": doc_id,
+            "version": version,
+            "title": title,
+            "body": body.strip()
+        })
+
+    docs = []
+
+    for source_table, records in sorted(grouped.items()):
+
+        full_body = ""
+        record_spans = []
+
+        for record in records:
+
+            if full_body:
+                full_body += "\n"
+
+            start = len(full_body)
+
+            full_body += (
+                f"[{record['title']}] {record['body']}"
+            )
+
+            end = len(full_body)
+
+            record_spans.append({
+                "source_id": record["title"],
+                "original_doc_id": record["doc_id"],
+                "start": start,
+                "end": end
+            })
+
+        docs.append({
+            "doc_id": group_info[source_table]["doc_id"],
+            "version": group_info[source_table]["version"],
+            "title": source_table,
+            "body": full_body,
+            "records": records,
+            "record_spans": record_spans,
+            "record_count": len(records)
+        })
+
+    return docs
 
 def run_full_benchmark():
     print("1) Veritabanındaki 830 satır sayfa bazında birleştiriliyor...")

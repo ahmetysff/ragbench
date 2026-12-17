@@ -6,3 +6,17 @@ __pycache__/
 # Yerel veritabanı ve ortam şifre dosyaları
 chroma_db/
 .env
+
+# SmartestQA - confidential company data
+/data/*
+!/data/.gitkeep
+/queries/*.json
+/queries/*.xlsx
+/queries/*.csv
+/exports/*
+!/exports/.gitkeep
+*.bak
+*.log
+venv-gpu/
+.env.*
+!.env.example

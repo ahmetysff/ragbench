@@ -10,57 +10,220 @@ import chromadb
 from qdrant_client import QdrantClient
 from qdrant_client.models import Distance, VectorParams, PointStruct
 
-DB_CONFIG = {
-    "host": "localhost",
-    "port": 5432,
-    "dbname": "ragbench",
-    "user": "postgres",
-    "password": "password",
-}
+if __package__:
+    from .db_config import DB_CONFIG
+else:
+    from db_config import DB_CONFIG
 
 VECTOR_DIM = 1024
 
+# DBR-13 - Common HNSW settings
+HNSW_M = 16
+HNSW_EF_CONSTRUCTION = 100
+HNSW_EF_SEARCH = 64
+
+from qdrant_client.models import (
+    HnswConfigDiff,
+    OptimizersConfigDiff,
+    SearchParams
+)
+
+def build_metadata(chunk: Dict) -> Dict:
+    """Chunk bilgilerini ve orijinal kaynak kimliklerini hazırlar."""
+
+    metadata = {
+        "doc_id": chunk["doc_id"],
+        "doc_version": chunk["doc_version"],
+        "chunk_index": chunk["chunk_index"],
+        "token_count": chunk["token_count"],
+        "content_hash": chunk["content_hash"],
+    }
+
+    if "source_ids" in chunk:
+        metadata.update({
+            "source_table": chunk["source_table"],
+            "source_ids": chunk["source_ids"],
+            "original_doc_ids": chunk["original_doc_ids"],
+            "start_char": chunk["start_char"],
+            "end_char": chunk["end_char"],
+        })
+
+    return metadata
+
+def build_chroma_metadata(chunk: Dict) -> Dict:
+    """ChromaDB için liste alanlarını JSON metnine dönüştürür."""
+
+    metadata = build_metadata(chunk)
+
+    for key in ("source_ids", "original_doc_ids"):
+        if key in metadata:
+            metadata[key] = json.dumps(
+                metadata[key],
+                ensure_ascii=False
+            )
+
+    return metadata
 
 class PGVectorStore:
     def __init__(self, db_config: Dict = DB_CONFIG):
         self.db_config = db_config
 
-    def upsert_chunks(self, collection_name: str, chunks: List[Dict], vectors: List[List[float]]) -> float:
-        """Parçaları ve vektörleri PostgreSQL PGVector tablosuna yazar."""
+
+    @staticmethod
+    def prepare_pg_rows(chunks, vectors):
+
+        if len(chunks) != len(vectors):
+            raise ValueError("Chunk ve vektor sayisi farkli.")
+
+        rows = []
+
+        for chunk, vec in zip(chunks, vectors):
+
+            vec_str = "[" + ",".join(
+                str(float(x)) for x in vec
+            ) + "]"
+
+            rows.append((
+                chunk["id"],
+                chunk["doc_id"],
+                chunk["doc_version"],
+                chunk["chunk_index"],
+                chunk["chunk_text"],
+                chunk["token_count"],
+                chunk["content_hash"],
+                json.dumps(
+                    build_metadata(chunk),
+                    ensure_ascii=False
+                ),
+                vec_str
+            ))
+
+        return rows
+
+    @staticmethod
+    def write_pg_rows(
+        conn,
+        collection_name,
+        rows,
+        bulk=True
+    ):
+
+        from psycopg import sql
+
+        if not rows:
+            return
+
+        prefix = sql.SQL("""
+            INSERT INTO {} (
+                id,
+                doc_id,
+                doc_version,
+                chunk_index,
+                chunk_text,
+                token_count,
+                content_hash,
+                metadata,
+                embedding
+            )
+            VALUES
+        """).format(
+            sql.Identifier(collection_name)
+        )
+
+        placeholder = sql.SQL(
+            "(%s,%s,%s,%s,%s,%s,%s,%s,%s::vector)"
+        )
+
+        suffix = sql.SQL("""
+            ON CONFLICT (id) DO UPDATE SET
+                doc_id = EXCLUDED.doc_id,
+                doc_version = EXCLUDED.doc_version,
+                chunk_index = EXCLUDED.chunk_index,
+                chunk_text = EXCLUDED.chunk_text,
+                token_count = EXCLUDED.token_count,
+                content_hash = EXCLUDED.content_hash,
+                metadata = EXCLUDED.metadata,
+                embedding = EXCLUDED.embedding,
+                indexed_at = now()
+        """)
+
+        with conn.transaction():
+
+            with conn.cursor() as cur:
+
+                if bulk:
+
+                    batch_size = 500
+
+                    for start in range(
+                        0, len(rows), batch_size
+                    ):
+
+                        batch = rows[
+                            start:start + batch_size
+                        ]
+
+                        statement = (
+                            prefix
+                            + sql.SQL(",").join(
+                                [placeholder] * len(batch)
+                            )
+                            + suffix
+                        )
+
+                        parameters = [
+                            value
+                            for row in batch
+                            for value in row
+                        ]
+
+                        cur.execute(
+                            statement,
+                            parameters
+                        )
+
+                else:
+
+                    statement = (
+                        prefix + placeholder + suffix
+                    )
+
+                    for row in rows:
+                        cur.execute(statement, row)
+
+    def upsert_chunks(
+        self,
+        collection_name: str,
+        chunks: List[Dict],
+        vectors: List[List[float]],
+        bulk: bool = True
+    ) -> float:
+
         if not chunks:
             return 0.0
-        start = time.perf_counter()
-        with psycopg.connect(**self.db_config) as conn:
-            with conn.cursor() as cur:
-                for chunk, vec in zip(chunks, vectors):
-                    vec_str = "[" + ",".join(f"{x:.6f}" for x in vec) + "]"
-                    cur.execute(
-                        f"""
-                        INSERT INTO {collection_name}
-                            (id, doc_id, doc_version, chunk_index, chunk_text, token_count, content_hash, metadata, embedding)
-                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s::vector)
-                        ON CONFLICT (id) DO UPDATE SET
-                            doc_version = EXCLUDED.doc_version,
-                            chunk_text = EXCLUDED.chunk_text,
-                            token_count = EXCLUDED.token_count,
-                            content_hash = EXCLUDED.content_hash,
-                            embedding = EXCLUDED.embedding,
-                            indexed_at = now();
-                        """,
-                        (
-                            chunk["id"],
-                            chunk["doc_id"],
-                            chunk["doc_version"],
-                            chunk["chunk_index"],
-                            chunk["chunk_text"],
-                            chunk["token_count"],
-                            chunk["content_hash"],
-                            json.dumps({"doc_id": chunk["doc_id"], "chunk_index": chunk["chunk_index"]}),
-                            vec_str,
-                        ),
-                    )
-            conn.commit()
-        return round(time.perf_counter() - start, 4)
+
+        rows = self.prepare_pg_rows(
+            chunks,
+            vectors
+        )
+
+        with psycopg.connect(
+            **self.db_config,
+            autocommit=True
+        ) as conn:
+
+            start = time.perf_counter()
+
+            self.write_pg_rows(
+                conn,
+                collection_name,
+                rows,
+                bulk=bulk
+            )
+
+            elapsed = time.perf_counter() - start
+
+        return round(elapsed, 6)
 
     def search(self, collection_name: str, query_vec: List[float], top_k: int = 5) -> Tuple[List[Dict], float]:
         """Kosinüs benzerliği (<=>) ile en yakın top_k parçayı getirir."""
@@ -69,8 +232,11 @@ class PGVectorStore:
         with psycopg.connect(**self.db_config) as conn:
             with conn.cursor() as cur:
                 cur.execute(
+                    f"SET LOCAL hnsw.ef_search = {HNSW_EF_SEARCH}"
+                )
+                cur.execute(
                     f"""
-                    SELECT id, doc_id, chunk_text, 1 - (embedding <=> %s::vector) AS score
+                    SELECT id, doc_id, chunk_text, 1 - (embedding <=> %s::vector) AS score, metadata
                     FROM {collection_name}
                     ORDER BY embedding <=> %s::vector
                     LIMIT %s;
@@ -80,7 +246,15 @@ class PGVectorStore:
                 rows = cur.fetchall()
         latency_ms = round((time.perf_counter() - start) * 1000, 2)
         results = [
-            {"id": str(r[0]), "doc_id": r[1], "chunk_text": r[2], "score": round(float(r[3]), 4)}
+            {
+                "id": str(r[0]),
+                "doc_id": r[1],
+                "chunk_text": r[2],
+                "score": round(float(r[3]), 4),
+                "source_ids": (r[4] or {}).get("source_ids", []),
+                "original_doc_ids": (r[4] or {}).get("original_doc_ids", []),
+                "source_table": (r[4] or {}).get("source_table", ""),
+            }
             for r in rows
         ]
         return results, latency_ms
@@ -94,7 +268,18 @@ class QdrantStore:
         if not self.client.collection_exists(collection_name):
             self.client.create_collection(
                 collection_name=collection_name,
-                vectors_config=VectorParams(size=VECTOR_DIM, distance=Distance.COSINE),
+                vectors_config=VectorParams(
+                    size=VECTOR_DIM,
+                    distance=Distance.COSINE
+                ),
+                hnsw_config=HnswConfigDiff(
+                    m=HNSW_M,
+                    ef_construct=HNSW_EF_CONSTRUCTION,
+                    full_scan_threshold=10
+                ) if collection_name.startswith("csv_") else None,
+                optimizers_config=OptimizersConfigDiff(
+                    indexing_threshold=1
+                ) if collection_name.startswith("csv_") else None,
             )
 
     def upsert_chunks(self, collection_name: str, chunks: List[Dict], vectors: List[List[float]]) -> float:
@@ -106,12 +291,8 @@ class QdrantStore:
                 id=chunk["id"],
                 vector=vec,
                 payload={
-                    "doc_id": chunk["doc_id"],
-                    "doc_version": chunk["doc_version"],
-                    "chunk_index": chunk["chunk_index"],
+                    **build_metadata(chunk),
                     "chunk_text": chunk["chunk_text"],
-                    "token_count": chunk["token_count"],
-                    "content_hash": chunk["content_hash"],
                 },
             )
             for chunk, vec in zip(chunks, vectors)
@@ -122,7 +303,15 @@ class QdrantStore:
 
     def search(self, collection_name: str, query_vec: List[float], top_k: int = 5) -> Tuple[List[Dict], float]:
         start = time.perf_counter()
-        hits = self.client.search(collection_name=collection_name, query_vector=query_vec, limit=top_k)
+        hits = self.client.search(
+            collection_name=collection_name,
+            query_vector=query_vec,
+            limit=top_k,
+            search_params=SearchParams(
+                hnsw_ef=HNSW_EF_SEARCH,
+                exact=False
+            )
+        )
         latency_ms = round((time.perf_counter() - start) * 1000, 2)
         results = [
             {
@@ -130,6 +319,9 @@ class QdrantStore:
                 "doc_id": h.payload["doc_id"],
                 "chunk_text": h.payload["chunk_text"],
                 "score": round(float(h.score), 4),
+                "source_ids": h.payload.get("source_ids", []),
+                "original_doc_ids": h.payload.get("original_doc_ids", []),
+                "source_table": h.payload.get("source_table", ""),
             }
             for h in hits
         ]
@@ -146,7 +338,15 @@ class ChromaStore:
     def _get_collection(self, collection_name: str):
         return self.client.get_or_create_collection(
             name=collection_name,
-            metadata={"hnsw:space": "cosine"},
+            metadata={
+                "hnsw:space": "cosine",
+                "hnsw:M": HNSW_M,
+                "hnsw:construction_ef": HNSW_EF_CONSTRUCTION,
+                "hnsw:search_ef": HNSW_EF_SEARCH,
+                "hnsw:batch_size": 3,
+                "hnsw:sync_threshold": 10
+            } if collection_name.startswith("csv_")
+            else {"hnsw:space": "cosine"},
         )
 
     def upsert_chunks(self, collection_name: str, chunks: List[Dict], vectors: List[List[float]]) -> float:
@@ -159,13 +359,7 @@ class ChromaStore:
             embeddings=vectors,
             documents=[c["chunk_text"] for c in chunks],
             metadatas=[
-                {
-                    "doc_id": c["doc_id"],
-                    "doc_version": c["doc_version"],
-                    "chunk_index": c["chunk_index"],
-                    "token_count": c["token_count"],
-                    "content_hash": c["content_hash"],
-                }
+                build_chroma_metadata(c)
                 for c in chunks
             ],
         )
@@ -185,6 +379,9 @@ class ChromaStore:
                     "doc_id": res["metadatas"][0][i]["doc_id"],
                     "chunk_text": res["documents"][0][i],
                     "score": round(float(1 - dist), 4),
+                    "source_ids": json.loads(res["metadatas"][0][i].get("source_ids", "[]")),
+                    "original_doc_ids": json.loads(res["metadatas"][0][i].get("original_doc_ids", "[]")),
+                    "source_table": res["metadatas"][0][i].get("source_table", ""),
                 })
         return results, latency_ms
 
