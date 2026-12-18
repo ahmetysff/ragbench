@@ -3,6 +3,9 @@ import time
 import math
 
 import psycopg
+import numpy as np
+from pgvector.psycopg import register_vector
+# BINARY_PGVECTOR_SEARCH
 from psycopg import sql
 
 from vector_dbs import (
@@ -25,6 +28,7 @@ class BenchmarkSearch:
             autocommit=True
         )
 
+        register_vector(self.pg)
         self.pg.execute("SELECT '[1,2,3]'::vector")
 
         self.pg.execute(
@@ -45,11 +49,11 @@ class BenchmarkSearch:
 
             self.pg_queries[name] = sql.SQL("""
                 SELECT id,
-                       1 - (embedding <=> %s::vector)
+                       1 - (embedding <=> %(v)b::vector)
                        AS score
                 FROM {}
-                ORDER BY embedding <=> %s::vector
-                LIMIT %s
+                ORDER BY embedding <=> %(v)b::vector
+                LIMIT %(k)s
             """).format(sql.Identifier(name))
 
 
@@ -320,9 +324,9 @@ class BenchmarkSearch:
 
         if database == "PGVector":
 
-            vector_text = "[" + ",".join(
-                str(float(x)) for x in vector
-            ) + "]"
+            vector_bin = np.ascontiguousarray(
+                vector, dtype=np.float32
+            )
 
             query = self.pg_queries[collection]
 
@@ -330,7 +334,7 @@ class BenchmarkSearch:
 
             rows = self.pg.execute(
                 query,
-                (vector_text, vector_text, k)
+                {"v": vector_bin, "k": int(k)}
             ).fetchall()
 
             end = time.perf_counter_ns()
