@@ -161,7 +161,14 @@ class BenchmarkSearch:
         elif database == "Qdrant":
 
             if self.qdrant is None:
-                self.qdrant = QdrantStore().client
+                from qdrant_client import QdrantClient
+                self.qdrant = QdrantClient(
+                    host="127.0.0.1",
+                    port=6333,
+                    grpc_port=6334,
+                    prefer_grpc=True,
+                    timeout=30
+                )
 
         elif database == "ChromaDB":
 

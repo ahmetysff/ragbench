@@ -15,8 +15,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from statistics import mean
 
+import numpy as np
 import psycopg
+from pgvector.psycopg import register_vector
 from psycopg import sql
+from qdrant_client import QdrantClient
 
 from benchmark_csv import calculate_sql_metrics, validate_metrics
 from chunker import chunk_csv_document, count_tokens
@@ -225,23 +228,24 @@ def verify_counts(conn, qdrant, chroma, name, expected):
 class Search:
     def __init__(self, names):
         self.pg = psycopg.connect(**DB_CONFIG, autocommit=True)
+        register_vector(self.pg)
         self.pg.execute(f"SET hnsw.ef_search = {HNSW_EF_SEARCH}")
         self.pg.execute("SET enable_seqscan = off")
         self.queries = {
             n: sql.SQL(
-                "SELECT id, 1 - (embedding <=> %s::vector) FROM public.{} ORDER BY embedding <=> %s::vector LIMIT %s"
+                "SELECT id, 1 - (embedding <=> %(v)b::vector) FROM public.{} ORDER BY embedding <=> %(v)b::vector LIMIT %(k)s"
             ).format(sql.Identifier(n))
             for n in names
         }
-        self.qdrant = QdrantStore().client
+        self.qdrant = QdrantClient(host="127.0.0.1", port=6333, grpc_port=6334, prefer_grpc=True, timeout=30)
         chroma = ChromaStore().client
         self.chroma = {n: chroma.get_collection(name=n) for n in names}
 
     def search(self, database, name, vector):
         if database == "PGVector":
-            text = "[" + ",".join(str(float(x)) for x in vector) + "]"
+            vec = np.ascontiguousarray(vector, dtype=np.float32)
             start = time.perf_counter_ns()
-            rows = self.pg.execute(self.queries[name], (text, text, K)).fetchall()
+            rows = self.pg.execute(self.queries[name], {"v": vec, "k": K}).fetchall()
             end = time.perf_counter_ns()
             hits = [(str(r[0]), float(r[1])) for r in rows]
         elif database == "Qdrant":
