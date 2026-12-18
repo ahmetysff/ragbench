@@ -13,9 +13,20 @@ st.set_page_config(
 )
 
 st.title("📊 RagBench: Vektör Veritabanı & Chunk Stratejisi Paneli")
-st.caption("SmartestQA CSV veri seti (436 kayıt, 80 soru, 6 chunk ayarı, 3 tekrar, `BAAI/bge-m3` 1024-d vektörler)")
 
-RESULTS_CSV = Path("benchmark_results.csv")
+DATASETS = {
+    "Yeni: CSV veri seti (436 kayıt, 80 soru)": Path("benchmark_results.csv"),
+    "Eski: Excel veri seti (830 döküman)": Path("benchmark_results_excel.csv"),
+}
+st.sidebar.header("Veri Seti")
+dataset_label = st.sidebar.radio("Gösterilecek sonuçlar", list(DATASETS.keys()))
+RESULTS_CSV = DATASETS[dataset_label]
+
+if dataset_label.startswith("Yeni"):
+    st.caption("SmartestQA CSV veri seti (436 kayıt, 80 soru, 6 chunk ayarı, 3 tekrar, `BAAI/bge-m3` 1024-d vektörler)")
+else:
+    st.caption("SmartestQA Excel veri seti (830 döküman, 6 chunk ayarı, `BAAI/bge-m3` 1024-d vektörler)")
+    st.warning("Eski sonuçlar farklı veri seti ve farklı doğru-cevap yöntemiyle üretildi; yeni sonuçlarla doğrudan karşılaştırılamaz.")
 
 if not RESULTS_CSV.exists():
     st.warning("`benchmark_results.csv` henüz bulunamadı. Önce terminalde `python src/cli.py run` komutunu çalıştırın.")
