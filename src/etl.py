@@ -27,14 +27,12 @@ def import_excel_to_db(excel_path: str = EXCEL_PATH, max_rows_per_sheet: int = 1
     xls = pd.ExcelFile(excel_path)
     print(f"Excel dosyası bulundu. Toplam {len(xls.sheet_names)} sayfa var: {xls.sheet_names}")
 
-    # Test aşamasında hızlı çalışması için her sayfadan en fazla max_rows_per_sheet satır alıyoruz.
-    # Tüm veriyi almak istediğinde max_rows_per_sheet=None yapabilirsin.
+  
     total_imported = 0
 
     with psycopg.connect(**DB_CONFIG) as conn:
         with conn.cursor() as cur:
             for sheet_name in xls.sheet_names:
-                # İçindekiler sayfasını atlayabiliriz (varsa)
                 if "icindekiler" in sheet_name.lower() or "içindekiler" in sheet_name.lower():
                     continue
 
@@ -48,7 +46,6 @@ def import_excel_to_db(excel_path: str = EXCEL_PATH, max_rows_per_sheet: int = 1
                 for idx, row in df.iterrows():
                     body = row_to_text(sheet_name, row)
                     title = f"{sheet_name} - Satır {idx + 1}"
-                    # source_row_id benzersiz olsun diye sayfa sırası + satır no kullanıyoruz
                     row_id = int(idx + 1)
 
                     cur.execute(
