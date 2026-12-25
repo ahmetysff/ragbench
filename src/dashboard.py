@@ -33,8 +33,8 @@ PG_DASH = {"PGVector-iterative": "dash"}
 DESIGN_ORDER = ["Birleştirilmiş", "Kayıt bazlı"]
 
 DATASETS = {
-    "Yeni: CSV veri seti (436 kayıt, 80 soru)": ROOT / "benchmark_results.csv",
-    "Eski: Excel veri seti": ROOT / "benchmark_results_excel.csv",
+    "Son veri seti · CSV (436 kayıt, 80 soru)": ROOT / "benchmark_results.csv",
+    "İlk veri seti · Demo (830 kayıt, 5 soru)": ROOT / "benchmark_results_excel_v2.csv",
 }
 
 st.set_page_config(page_title="RagBench Paneli", page_icon="📊", layout="wide")
@@ -63,18 +63,22 @@ def prepare_main(df):
 
 
 def download_buttons(df, name, key):
-    c1, c2, c3, c4 = st.columns(4)
-    c1.download_button("CSV", df.to_csv(index=False).encode("utf-8-sig"), f"{name}.csv", "text/csv", key=f"{key}_csv")
+    if key == "side":
+        c1, c2 = st.columns(2)
+        c3, c4 = st.columns(2)
+    else:
+        c1, c2, c3, c4 = st.columns(4)
+    c1.download_button("CSV", df.to_csv(index=False).encode("utf-8-sig"), f"{name}.csv", "text/csv", key=f"{key}_csv", **STRETCH)
     buf = io.BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as writer:
         df.to_excel(writer, index=False, sheet_name="Results")
     c2.download_button(
         "XLSX", buf.getvalue(), f"{name}.xlsx",
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key=f"{key}_xlsx",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key=f"{key}_xlsx", **STRETCH,
     )
     c3.download_button(
         "JSON", df.to_json(orient="records", force_ascii=False, indent=2).encode("utf-8"),
-        f"{name}.json", "application/json", key=f"{key}_json",
+        f"{name}.json", "application/json", key=f"{key}_json", **STRETCH,
     )
     root = ET.Element("results")
     for _, row in df.iterrows():
@@ -86,7 +90,7 @@ def download_buttons(df, name, key):
             ET.SubElement(rec, tag).text = str(row[col])
     c4.download_button(
         "XML", ET.tostring(root, encoding="utf-8", xml_declaration=True), f"{name}.xml",
-        "application/xml", key=f"{key}_xml",
+        "application/xml", key=f"{key}_xml", **STRETCH,
     )
 
 
@@ -99,12 +103,227 @@ def band(fig, height=380):
     return fig
 
 
-st.title("📊 RagBench: Chunk Stratejisi ve Vektör Veritabanı Paneli")
+st.markdown("""
+<style>
+.block-container {
+    padding-top: 2.4rem;
+    padding-bottom: 3rem;
+}
+[data-testid="stSidebar"] {
+    border-right: 1px solid rgba(128,145,172,.18);
+}
+[data-testid="stSidebar"] [data-testid="stRadio"] label {
+    padding: 10px 9px;
+    margin-bottom: 4px;
+    border-radius: 10px;
+    border: 1px solid rgba(128,145,172,.18);
+    transition: background .2s ease;
+}
+[data-testid="stSidebar"] [data-testid="stRadio"] label:has(input:checked) {
+    background: rgba(80,140,250,.12);
+    border-color: rgba(80,140,250,.65);
+}
+[data-testid="stDownloadButton"] button {
+    width: 100%;
+    min-height: 42px;
+    border-radius: 9px;
+    font-weight: 600;
+}
+[data-testid="stDownloadButton"] button p {
+    white-space: nowrap;
+    font-size: 13px;
+}
+[data-testid="stDownloadButton"] button:hover {
+    border-color: #5794ef;
+    background: rgba(87,148,239,.10);
+}
+[data-testid="stMetric"] {
+    border: 1px solid rgba(130,145,170,.22);
+    border-radius: 14px;
+    padding: 15px 18px;
+    background: rgba(128,145,172,.055);
+    min-height: 118px;
+}
+[data-testid="stMetricValue"] {
+    font-weight: 650;
+}
+[data-testid="stTabs"] button {
+    font-weight: 600;
+}
+.rb-eyebrow {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 2px;
+    color: #719df9;
+    margin-bottom: 5px;
+}
+.rb-title {
+    font-size: clamp(27px, 3vw, 42px);
+    font-weight: 750;
+    line-height: 1.15;
+    letter-spacing: -1px;
+    margin-bottom: 10px;
+}
+.rb-note {
+    border: 1px solid rgba(128,145,172,.20);
+    border-radius: 12px;
+    padding: 14px 18px;
+    font-size: 14px;
+    line-height: 1.65;
+    margin: 5px 0 15px;
+    background: rgba(128,145,172,.05);
+}
+.rb-note strong {
+    font-weight: 650;
+}
+.rb-card {
+    border: 1px solid rgba(128,145,172,.22);
+    border-radius: 14px;
+    padding: 17px;
+    min-height: 168px;
+    background: rgba(128,145,172,.055);
+    margin-bottom: 8px;
+}
+.rb-card-label {
+    font-size: 13px;
+    font-weight: 600;
+    opacity: .85;
+}
+.rb-card-value {
+    font-size: clamp(24px, 2.15vw, 36px);
+    font-weight: 700;
+    line-height: 1.4;
+    margin: 8px 0;
+    letter-spacing: -.6px;
+}
+.rb-card-detail {
+    font-size: 13px;
+    line-height: 1.4;
+    font-weight: 500;
+}
+</style>
+""", unsafe_allow_html=True)
 
-st.sidebar.header("Veri Seti")
-dataset_label = st.sidebar.radio("Gösterilecek sonuçlar", list(DATASETS.keys()))
+st.markdown(
+    '<div class="rb-eyebrow">RAGBENCH · PERFORMANS ANALİZİ</div>'
+    '<div class="rb-title">Vektör Veritabanı Karşılaştırması</div>',
+    unsafe_allow_html=True
+)
+
+def rb_note(body):
+    st.markdown(
+        '<div class="rb-note">' + body + '</div>',
+        unsafe_allow_html=True
+    )
+
+def rb_design_info():
+    a, b = st.columns(2)
+    with a:
+        rb_note(
+            '<strong>Birleştirilmiş</strong><br>'
+            'Aynı türdeki kayıtlar birlikte bölünür. '
+            'Bir metin parçasında farklı kayıtların bilgileri bulunabilir.'
+        )
+    with b:
+        rb_note(
+            '<strong>Kayıt bazlı</strong><br>'
+            'Her kayıt ayrı tutulur. Yalnızca uzun kayıtlar bölünür. '
+            'Farklı kayıtların bilgileri aynı parçaya girmez.'
+        )
+
+RB_METRICS = {
+    "R@5": (
+        "<strong>Recall@5 · Doğru cevapları bulma oranı</strong><br>"
+        "Bulunması gereken doğru cevapların ne kadarı "
+        "ilk 5 sonuçta yer alıyor? Yüksek olması daha iyidir."
+    ),
+    "P@5": (
+        "<strong>Precision@5 · Sonuçların doğruluğu</strong><br>"
+        "Getirilen ilk 5 sonucun ne kadarı doğru? "
+        "Örneğin 5 sonuçtan 3 tanesi doğruysa Precision %60 olur."
+    ),
+    "MRR": (
+        "<strong>MRR · İlk doğru cevabın sıralaması</strong><br>"
+        "İlk doğru cevap ne kadar yukarıdaysa puan o kadar yüksektir. "
+        "İlk sırada 1, ikinci sırada 0,5 puan alınır. "
+        "MRR tüm soruların ortalamasıdır."
+    ),
+}
+
+def rb_leaders(frame):
+    from html import escape
+
+    cards = [
+        ("En yüksek Recall@5", "R@5", True, "#32C995"),
+        ("En hızlı arama", "Ort. Arama (ms)", False, "#7299FF"),
+        ("En hızlı yazma", "Yazma (sn)", False, "#F5B65A"),
+        ("En yüksek MRR", "MRR", True, "#B795FF"),
+    ]
+
+    cols = st.columns(4)
+
+    for col, (label, field, high, accent) in zip(cols, cards):
+        values = pd.to_numeric(frame[field], errors="coerce")
+        best = values.max() if high else values.min()
+
+        if pd.isna(best):
+            continue
+
+        winners = frame.loc[values.eq(best)]
+        dbs = list(dict.fromkeys(winners["Veritabanı"].astype(str)))
+        designs = list(dict.fromkeys(
+            str(x) for x in winners["Tasarım"].dropna()
+        ))
+
+        db_label = (
+            "Tüm veritabanları"
+            if len(dbs) == 3
+            else " · ".join(dbs)
+        )
+
+        design_label = " · ".join(designs)
+        settings = list(dict.fromkeys(
+            str(x) for x in winners["Ayar"].dropna()
+        ))
+
+        setting_label = (
+            settings[0] + " token"
+            if len(settings) == 1
+            else str(len(settings)) + " farklı ayar"
+        )
+
+        if field == "R@5":
+            value = f"%{best * 100:.2f}"
+        elif field == "MRR":
+            value = f"{best:.4f}"
+        elif field == "Yazma (sn)":
+            value = f"{best:.3f} sn"
+        else:
+            value = f"{best:.2f} ms"
+
+        value = value.replace(".", ",")
+
+        detail = (
+            escape(db_label) + "<br>"
+            + escape(design_label + " · " + setting_label)
+        )
+
+        with col:
+            st.markdown(
+                f'<div class="rb-card" style="border-top:3px solid {accent}">'
+                f'<div class="rb-card-label">{label}</div>'
+                f'<div class="rb-card-value">{value}</div>'
+                f'<div class="rb-card-detail">{detail}</div>'
+                '</div>',
+                unsafe_allow_html=True
+            )
+
+
+st.sidebar.subheader("Veri seti")
+dataset_label = st.sidebar.radio("Gösterilecek sonuçlar", list(DATASETS.keys()), label_visibility="collapsed")
 RESULTS_CSV = DATASETS[dataset_label]
-is_new = dataset_label.startswith("Yeni")
+is_new = RESULTS_CSV.name == "benchmark_results.csv"
 
 if not RESULTS_CSV.exists():
     st.warning(f"`{RESULTS_CSV.name}` bulunamadı. Önce `python src\\export_results_csv.py` komutunu çalıştırın.")
@@ -113,29 +332,162 @@ if not RESULTS_CSV.exists():
 raw = pd.read_csv(RESULTS_CSV, encoding="utf-8-sig")
 df_all = prepare_main(raw)
 
-st.sidebar.header("Veritabanı")
-db_options = [d for d in DB_ORDER if d in df_all["Veritabanı"].unique()]
-selected_dbs = st.sidebar.multiselect("Gösterilecek veritabanları", db_options, default=db_options)
+st.sidebar.divider()
+st.sidebar.subheader("Veritabanları")
+st.sidebar.caption("Karşılaştırmak istediklerini seç.")
+
+db_options = [
+    d for d in DB_ORDER
+    if d in df_all["Veritabanı"].unique()
+]
+
+selected_dbs = []
+
+for db in db_options:
+    color = DB_COLORS[db]
+    slug = db.lower().replace("-", "_")
+    box_key = "rb_db_" + slug
+    check_key = "rb_check_" + slug
+
+    with st.sidebar.container(key=box_key):
+        enabled = st.checkbox(
+            db,
+            value=True,
+            key=check_key
+        )
+
+    if enabled:
+        selected_dbs.append(db)
+
+    background = color + "20" if enabled else "rgba(128,145,172,.035)"
+    border = color if enabled else "rgba(128,145,172,.18)"
+    opacity = "1" if enabled else ".48"
+    marker = color if enabled else "#87909d"
+
+    st.sidebar.markdown(
+        f"""
+        <style>
+        .st-key-{box_key} {{
+            border: 1px solid {border};
+            border-left: 5px solid {marker};
+            background: {background};
+            border-radius: 11px;
+            padding: 9px 13px;
+            opacity: {opacity};
+            transition: all .2s ease;
+        }}
+        .st-key-{box_key} label {{
+            width: 100%;
+            cursor: pointer;
+        }}
+        .st-key-{box_key} label p {{
+            font-size: 15px;
+            font-weight: 650;
+        }}
+        .st-key-{box_key} label:has(input:checked) > span:first-child {{
+            background-color: {color} !important;
+            border-color: {color} !important;
+        }}
+        .st-key-{box_key}:hover {{
+            opacity: 1;
+            border-color: {color};
+        }}
+        </style>
+        """,
+        unsafe_allow_html=True
+    )
+
+st.sidebar.caption(
+    f"{len(selected_dbs)} / {len(db_options)} veritabanı seçili"
+)
+st.sidebar.divider()
+
+
 if not selected_dbs:
     st.warning("Sol menüden en az bir veritabanı seçin.")
     st.stop()
 df = df_all[df_all["Veritabanı"].isin(selected_dbs)].copy()
 
-with st.sidebar.expander("Ana tabloyu dışa aktar"):
+with st.sidebar.expander("Sonuçları dışa aktar", expanded=True):
+    st.caption("Seçili veritabanlarının sonuçlarını indir.")
     download_buttons(df.drop(columns=["Tasarım", "Ayar"]), "ragbench_results", "side")
 
 if not is_new:
-    st.caption("SmartestQA Excel veri seti (eski), 6 chunk ayarı, `BAAI/bge-m3` 1024-d vektörler")
-    st.warning("Eski sonuçlar farklı veri seti ve farklı doğru-cevap yöntemiyle üretildi; yeni sonuçlarla doğrudan karşılaştırılamaz.")
+    st.caption("SmartestQA Excel V2 (830 kayıt, 13 doküman, 5 soru, 6 chunk ayarı, 3 tekrar, `BAAI/bge-m3` 1024-d vektörler)")
+    st.info(
+        "Bu ilk demo çalışmasında 830 Excel satırı 13 sayfada "
+        "gruplandırıldı. Soru seti ve değerlendirme yöntemi farklı "
+        "olduğu için son CSV sonuçlarıyla doğrudan karşılaştırılamaz."
+    )
+    rb_note(
+        "<strong>Recall@5</strong> · Doğru dokümanların ilk beş sonuçta bulunma oranı.<br>"
+        "<strong>MRR</strong> · İlk doğru sonucun sıralama başarısı.<br>"
+        "<strong>Arama süresi</strong> · Veritabanının sonuç getirme süresi."
+    )
     c1, c2, c3 = st.columns(3)
     c1.metric("En yüksek Recall@5", f"{df['R@5'].max():.3f}")
     c2.metric("En yüksek MRR", f"{df['MRR'].max():.3f}")
     c3.metric("En hızlı arama", f"{df['Ort. Arama (ms)'].min():.2f} ms")
-    left, right = st.columns(2)
-    left.plotly_chart(band(px.bar(df, x="Ayar", y="Ort. Arama (ms)", color="Veritabanı", barmode="group",
-                                 color_discrete_map=DB_COLORS, title="Ortalama arama gecikmesi (ms)")), **STRETCH)
-    right.plotly_chart(band(px.bar(df, x="Ayar", y="R@5", color="Veritabanı", barmode="group",
-                                  color_discrete_map=DB_COLORS, title="Recall@5")), **STRETCH)
+    for field, title in [
+        (
+            "Ort. Arama (ms)",
+            "Ortalama arama gecikmesi (ms)"
+        ),
+        (
+            "R@5",
+            "Recall@5"
+        )
+    ]:
+
+        st.subheader(title)
+
+        chart = px.bar(
+            df,
+            x="Ayar",
+            y=field,
+            color="Veritabanı",
+            barmode="group",
+            color_discrete_map=DB_COLORS,
+            category_orders={
+                "Ayar": SETTING_ORDER
+            },
+            labels={
+                "Ayar": "Token / ortak token",
+                "Veritabanı": ""
+            }
+        )
+
+        chart.update_layout(
+            legend=dict(
+                orientation="h",
+                x=0,
+                y=1.03,
+                yanchor="bottom"
+            ),
+            bargap=0.24,
+            bargroupgap=0.06
+        )
+
+        chart.update_xaxes(
+            automargin=True
+        )
+
+        chart.update_yaxes(
+            automargin=True
+        )
+
+        if field == "R@5":
+
+            chart.update_yaxes(
+                range=[0, 1],
+                tickformat=".0%",
+                title="Recall@5"
+            )
+
+        st.plotly_chart(
+            band(chart, 340),
+            **STRETCH
+        )
     st.dataframe(df.drop(columns=["Tasarım", "Ayar"]), **STRETCH, hide_index=True)
     st.stop()
 
@@ -145,12 +497,41 @@ rescore, rescore_name = latest_export("rescore_alt_gold_*.csv")
 mfilter, mfilter_name = latest_export("module_filter_*.csv")
 scale, scale_name = latest_export("scale_benchmark_*.csv")
 
+active_variants = list(selected_dbs)
+
+if "PGVector" in selected_dbs:
+    active_variants.append("PGVector-iterative")
+
+if mfilter is not None:
+    mfilter = mfilter[
+        mfilter["variant"].isin(active_variants)
+    ].copy()
+    if mfilter.empty:
+        mfilter = None
+
+if scale is not None:
+    scale = scale[
+        scale["variant"].isin(active_variants)
+    ].copy()
+    if scale.empty:
+        scale = None
+
 tab_summary, tab_design, tab_db, tab_filter, tab_scale, tab_tables = st.tabs(
     ["🎯 Özet", "🧩 Tasarım karşılaştırması", "🗄️ Veritabanı karşılaştırması", "🔎 Modül filtresi", "📈 Ölçek testi", "📋 Tablolar"]
 )
 
 with tab_summary:
-    st.subheader("Şirket hedefleri")
+    st.subheader("Performans liderleri")
+    st.caption(
+        "Seçili veritabanları ve tüm chunk ayarları arasındaki "
+        "en iyi sonuçlar. Eşit sonuçlar birlikte gösterilir."
+    )
+    rb_leaders(df)
+    st.subheader("Hedeflere ne kadar ulaştık?")
+    st.caption(
+        "Doğru cevabı bulma oranı ve arama gecikmesi "
+        "belirlenen proje hedefleriyle karşılaştırılır."
+    )
     by_design = {d: df[df["Tasarım"] == d] for d in DESIGN_ORDER}
     rows = []
     for d, part in by_design.items():
@@ -159,7 +540,7 @@ with tab_summary:
         ok = int((part["R@5"] >= TARGET_RECALL).sum())
         rows.append({
             "Ölçüt": f"Recall@5 ≥ {TARGET_RECALL:.2f} — {d}",
-            "Ölçülen": f"{ok} / {len(part)} kombinasyon hedefi geçti (en iyi {part['R@5'].max():.3f})",
+            "Ölçülen": f"{ok} / {len(part)} kombinasyon hedefi sağladı",
             "Durum": status(ok == len(part)) if ok == len(part) else ("❌ Sağlanamadı" if ok == 0 else "⚠️ Kısmen"),
         })
     worst_main = df["p95 Arama (ms)"].max()
@@ -172,30 +553,45 @@ with tab_summary:
         top = int(scale["chunks"].max())
         rows.append({"Ölçüt": f"p95 < {TARGET_P95_MS:.0f} ms — ölçek testi ({top:,} chunk)".replace(",", "."), "Ölçülen": f"en kötü {worst_s:.2f} ms", "Durum": status(worst_s < TARGET_P95_MS)})
     st.dataframe(pd.DataFrame(rows), **STRETCH, hide_index=True)
-    st.caption("Bu sekmedeki Recall@5, ana tablodaki sıkı ölçüttür (yalnızca tek doğru kayıt sayılır). Şirketin onayladığı 'diğer kayıt' ölçütüyle birleştirilmiş tasarımın en iyisi 0,775, kısmi kayıtlarla 0,825'tir. Ayrıntı: Tasarım karşılaştırması sekmesi.")
+    rb_note(
+        "<strong>Recall@5</strong> · İlk 5 sonuç içinde doğru cevapları bulma oranı. "
+        "<strong>Hedef %80 veya üzeri.</strong><br>"
+        "<strong>p95</strong> · Aramaların %95’inin tamamlandığı süre sınırı. "
+        "<strong>Hedef 300 ms altında.</strong>"
+    )
 
-    rec = by_design["Kayıt bazlı"]
-    mer = by_design["Birleştirilmiş"]
-    c1, c2, c3, c4 = st.columns(4)
-    if not rec.empty:
-        c1.metric("En iyi Recall@5 — kayıt bazlı", f"{rec['R@5'].max():.3f}")
-    if not mer.empty:
-        c2.metric("En iyi Recall@5 — birleştirilmiş", f"{mer['R@5'].max():.3f}")
-    c3.metric("En hızlı arama", f"{df['Ort. Arama (ms)'].min():.2f} ms", df.loc[df['Ort. Arama (ms)'].idxmin(), "Veritabanı"])
-    c4.metric("En kötü p95", f"{worst_main:.2f} ms")
+    st.subheader("Kayıtları nasıl parçalamalıyız?")
+    st.caption(
+        "Aynı veri setinde iki farklı parçalama yönteminin "
+        "doğru cevap bulma başarısını karşılaştırıyoruz."
+    )
+
 
     avg = df.groupby(["Tasarım", "Ayar"], observed=True, as_index=False)["R@5"].mean()
     fig = px.bar(avg, x="Ayar", y="R@5", color="Tasarım", barmode="group", color_discrete_map=DESIGN_COLORS,
                  category_orders={"Ayar": SETTING_ORDER, "Tasarım": DESIGN_ORDER}, text="R@5",
                  title="Recall@5: kayıtları birleştirmek ve kayıt bazlı tutmak (seçili veritabanlarının ortalaması)",
                  labels={"Ayar": "Chunk boyutu / overlap (token)"})
-    fig.update_traces(texttemplate="%{text:.2f}", textposition="outside")
+    fig.update_traces(texttemplate="%{text:.3f}", textposition="outside")
     fig.add_hline(y=TARGET_RECALL, line_dash="dash", line_color="gray", annotation_text="hedef 0.80")
     fig.update_layout(yaxis_range=[0, 1.1])
     st.plotly_chart(band(fig, 420), **STRETCH)
 
+    rb_design_info()
+    st.caption(
+        "Chunk, arama için oluşturulan metin parçasıdır. "
+        "200 / 20, en fazla 200 token uzunluğunda ve "
+        "20 token ortak içeriğe sahip parçaları ifade eder."
+    )
+
 with tab_design:
-    metric = st.radio("Metrik", ["R@5", "P@5", "MRR"], horizontal=True)
+    st.subheader("Hangi tasarım daha doğru sonuç getiriyor?")
+    metric = st.radio(
+        "Karşılaştırılacak metrik",
+        ["R@5", "P@5", "MRR"],
+        horizontal=True
+    )
+    rb_note(RB_METRICS[metric])
     avg = df.groupby(["Tasarım", "Ayar"], observed=True, as_index=False)[metric].mean()
     fig = px.bar(avg, x="Ayar", y=metric, color="Tasarım", barmode="group", color_discrete_map=DESIGN_COLORS,
                  category_orders={"Ayar": SETTING_ORDER, "Tasarım": DESIGN_ORDER}, text=metric,
@@ -203,43 +599,61 @@ with tab_design:
     fig.update_traces(texttemplate="%{text:.3f}", textposition="outside")
     fig.update_layout(yaxis_range=[0, 1.1])
     st.plotly_chart(band(fig, 420), **STRETCH)
-    st.caption("Birleştirilmiş: aynı türdeki kayıtlar art arda eklenip sonra chunk'lara bölünür. Kayıt bazlı: her kayıt kendi başına bir doküman olur, yalnızca chunk boyutundan uzun kayıtlar bölünür.")
+    rb_design_info()
 
-    if rescore is None:
-        st.info("Onaylı ölçüt sonuçları yok. `python src\\rescore_alt_gold.py` komutunu çalıştırın.")
-    else:
-        rs = rescore.copy()
-        rs["Tasarım"] = rs["config_id"].map(lambda c: "Birleştirilmiş" if c <= 6 else "Kayıt bazlı")
-        rs["Ayar"] = rs["config_id"].map(lambda c: SETTING_ORDER[(c - 1) % 6])
-        st.subheader("Doğru cevap ölçütünün etkisi")
-        long = rs.melt(id_vars=["Tasarım", "Ayar"],
-                       value_vars=["strict_recall", "approved_recall", "with_partial_recall"],
-                       var_name="Ölçüt", value_name="Recall@5 (%)")
-        long["Ölçüt"] = long["Ölçüt"].map({
-            "strict_recall": "Sıkı (tek kayıt)",
-            "approved_recall": "Onaylı (+ şirketin 'diğer kayıt'ları)",
-            "with_partial_recall": "+ kısmi kayıtlar",
-        })
-        fig2 = px.bar(long, x="Ayar", y="Recall@5 (%)", color="Ölçüt", barmode="group", facet_col="Tasarım",
-                      category_orders={"Ayar": SETTING_ORDER, "Tasarım": DESIGN_ORDER}, title="Recall@5 üç farklı doğruluk ölçütüyle",
-                      labels={"Ayar": "Chunk boyutu / overlap (token)"})
-        fig2.add_hline(y=TARGET_RECALL * 100, line_dash="dash", line_color="gray")
-        fig2.update_layout(yaxis_range=[0, 105])
-        st.plotly_chart(band(fig2, 420), **STRETCH)
-        st.caption(f"Kaynak: {rescore_name}. Son 3 koşu × 3 veritabanı ortalaması. Şirket 80 sorunun 80'ini doğruladı; 34 soruda başka kayıtlar da cevabı içeriyor.")
+    if metric == "R@5":
+        if rescore is None:
+            st.info("Onaylı ölçüt sonuçları yok. `python src\\rescore_alt_gold.py` komutunu çalıştırın.")
+        else:
+            rs = rescore.copy()
+            rs["Tasarım"] = rs["config_id"].map(lambda c: "Birleştirilmiş" if c <= 6 else "Kayıt bazlı")
+            rs["Ayar"] = rs["config_id"].map(lambda c: SETTING_ORDER[(c - 1) % 6])
+            st.subheader("Doğru cevabı nasıl değerlendiriyoruz?")
+            rb_note(
+                "<strong>Sıkı</strong> · Yalnızca önceden belirlenen doğru eşleşme kabul edilir.<br>"
+                "<strong>Onaylı</strong> · Şirketin onayladığı diğer doğru kayıtlar da kabul edilir.<br>"
+                "<strong>Kısmi</strong> · Cevabın bir bölümünü içeren kayıtlar da değerlendirilir."
+            )
+            st.caption(
+                "Bu ek deney üç veritabanının ortak ortalamasını gösterir. "
+                "Sol menüdeki filtre bu grafikleri değiştirmez."
+            )
+            long = rs.melt(id_vars=["Tasarım", "Ayar"],
+                           value_vars=["strict_recall", "approved_recall", "with_partial_recall"],
+                           var_name="Ölçüt", value_name="Recall@5 (%)")
+            long["Ölçüt"] = long["Ölçüt"].map({
+                "strict_recall": "Sıkı (tek kayıt)",
+                "approved_recall": "Onaylı (+ şirketin 'diğer kayıt'ları)",
+                "with_partial_recall": "+ kısmi kayıtlar",
+            })
+            fig2 = px.bar(long, x="Ayar", y="Recall@5 (%)", color="Ölçüt", barmode="group", facet_col="Tasarım",
+                          category_orders={"Ayar": SETTING_ORDER, "Tasarım": DESIGN_ORDER}, title="Recall@5 üç farklı doğruluk ölçütüyle",
+                          labels={"Ayar": "Chunk boyutu / overlap (token)"})
+            fig2.add_hline(y=TARGET_RECALL * 100, line_dash="dash", line_color="gray")
+            fig2.update_layout(yaxis_range=[0, 105])
+            st.plotly_chart(band(fig2, 420), **STRETCH)
+            st.caption(f"Kaynak: {rescore_name}. Son 3 koşu × 3 veritabanı ortalaması. Şirket 80 sorunun 80'ini doğruladı; 34 soruda başka kayıtlar da cevabı içeriyor.")
 
-        kinds = [c for c in ["approved_REQ", "approved_TC", "approved_DEF", "approved_DOC"] if c in rs.columns]
-        if kinds:
-            lk = rs.melt(id_vars=["Tasarım", "Ayar"], value_vars=kinds, var_name="Tür", value_name="Recall@5 (%)")
-            lk["Tür"] = lk["Tür"].str.replace("approved_", "", regex=False)
-            fig3 = px.bar(lk, x="Ayar", y="Recall@5 (%)", color="Tür", barmode="group", facet_col="Tasarım",
-                          category_orders={"Ayar": SETTING_ORDER, "Tasarım": DESIGN_ORDER},
-                          title="Kaynak türüne göre Recall@5 (onaylı ölçüt)", labels={"Ayar": "Chunk boyutu / overlap (token)"})
-            fig3.update_layout(yaxis_range=[0, 105])
-            st.plotly_chart(band(fig3, 420), **STRETCH)
-            st.caption("REQ: gereksinim, TC: test case, DEF: hata kaydı, DOC: doküman.")
+            kinds = [c for c in ["approved_REQ", "approved_TC", "approved_DEF", "approved_DOC"] if c in rs.columns]
+            if kinds:
+                lk = rs.melt(id_vars=["Tasarım", "Ayar"], value_vars=kinds, var_name="Tür", value_name="Recall@5 (%)")
+                lk["Tür"] = lk["Tür"].str.replace("approved_", "", regex=False)
+                fig3 = px.bar(lk, x="Ayar", y="Recall@5 (%)", color="Tür", barmode="group", facet_col="Tasarım",
+                              category_orders={"Ayar": SETTING_ORDER, "Tasarım": DESIGN_ORDER},
+                              title="Kaynak türüne göre Recall@5 (onaylı ölçüt)", labels={"Ayar": "Chunk boyutu / overlap (token)"})
+                fig3.update_layout(yaxis_range=[0, 105])
+                st.plotly_chart(band(fig3, 420), **STRETCH)
+                st.caption("REQ: gereksinim, TC: test case, DEF: hata kaydı, DOC: doküman.")
 
 with tab_db:
+    st.subheader("Veritabanlarının performansı")
+    rb_note(
+        "<strong>Arama gecikmesi</strong> · Bir sorgunun sonuç getirme süresi.<br>"
+        "<strong>p95</strong> · Aramaların %95’inin tamamlandığı süre sınırı.<br>"
+        "<strong>Toplu yazma</strong> · Vektörlerin veritabanına aktarılma süresi.<br>"
+        "<strong>Depolama</strong> · Ölçülen disk alanı. "
+        "Süre ve alan değerlerinde düşük sonuçlar tercih edilir."
+    )
     design = st.radio("Tasarım", DESIGN_ORDER[::-1], horizontal=True)
     part = df[df["Tasarım"] == design]
     if part.empty:
@@ -267,13 +681,24 @@ with tab_db:
                "Ort. yazma (sn)": ("Yazma (sn)", "mean"), "Ort. R@5": ("R@5", "mean")}
         ).round(3).reset_index()
         st.subheader("Veritabanı özeti")
+        st.caption(
+            "Seçilen tasarımın altı chunk ayarı üzerinden ortalama "
+            "arama süresi, en yüksek p95, ortalama yazma süresi ve "
+            "doğru cevap bulma oranı karşılaştırılır."
+        )
         st.dataframe(summary, **STRETCH, hide_index=True)
 
 with tab_filter:
+    st.subheader("Aramayı belirli bir modülle sınırlamak")
+    rb_note(
+        "Örneğin yalnızca M06 modülündeki kayıtlar arasında arama "
+        "yapıldığında hız ve doğruluk nasıl değişiyor?<br>"
+        "<strong>Seçicilik</strong> · Filtre sonrasında aramaya uygun "
+        "kalan kayıtların toplam içindeki oranıdır."
+    )
     if mfilter is None:
         st.info("Modül filtresi sonucu yok. `python src\\benchmark_module_filter.py` komutunu çalıştırın.")
     else:
-        st.caption(f"Kaynak: {mfilter_name}. Şirket hedefi: vektör arama + proje filtresi dahil p95 < 300 ms. Proje tek olduğu için modül kodu (M01–M20, kodsuz kayıtlar YOK) filtre olarak kullanıldı.")
         g = mfilter[mfilter["scenario"] == "gold_module"].copy()
         sw = mfilter[mfilter["scenario"] == "sweep"].copy()
         g["Filtre"] = g["filter"].map({"yok": "Filtresiz", "var": "Modül filtreli"})
@@ -306,7 +731,19 @@ with tab_filter:
                 st.success("Hiçbir filtrede eksik sonuç yok.")
         st.dataframe(g.drop(columns=["Filtre"]).fillna("").astype(str), **STRETCH, hide_index=True)
 
+        st.caption(f"Kaynak: {mfilter_name}. Şirket hedefi: vektör arama + proje filtresi dahil p95 < 300 ms. Proje tek olduğu için modül kodu (M01–M20, kodsuz kayıtlar YOK) filtre olarak kullanıldı.")
+        st.caption(
+            "PGVector-iterative, filtreli aramalarda yeterli sonuç "
+            "bulmak için ek tarama yapabilen PGVector seçeneğidir."
+        )
 with tab_scale:
+    st.subheader("Veri büyüdükçe arama süresi nasıl değişiyor?")
+    rb_note(
+        "463 gerçek metin parçası temel alınarak 10 ve 50 kat "
+        "büyüklükte sentetik veri oluşturuldu. "
+        "Bu deney sistemin artan yük altındaki hızını "
+        "ve hata davranışını gösterir."
+    )
     if scale is None:
         st.info("Ölçek testi sonucu yok. `python src\\benchmark_scale.py` komutunu çalıştırın.")
     else:
@@ -318,24 +755,115 @@ with tab_scale:
             format_func=lambda c: "p95 (tüm sorgular)" if c == "p95_ms" else "p95 (3 tekrarın medyanı)",
             horizontal=True,
         )
-        options = ["En kötü senaryo"] + list(dict.fromkeys(sc["scenario"]))
-        pick = st.selectbox("Senaryo", options)
-        if pick == "En kötü senaryo":
-            plot = sc.groupby(["variant", "chunks"], as_index=False)[p95_col].max()
-        else:
-            plot = sc[sc["scenario"] == pick].groupby(["variant", "chunks"], as_index=False)[p95_col].max()
-        fl = px.line(plot.sort_values("chunks"), x="chunks", y=p95_col, color="variant", markers=True, log_x=True,
-                     line_dash="variant", line_dash_map={"PGVector": "solid", "PGVector-iterative": "dash", "Qdrant": "solid", "ChromaDB": "solid"},
-                     color_discrete_map=DB_COLORS, category_orders={"variant": DB_ORDER},
-                     title=f"Chunk sayısına göre p95 gecikme (ms) — {pick}",
-                     labels={"chunks": "Chunk sayısı", p95_col: "p95 (ms)", "variant": ""})
-        fl.update_xaxes(tickvals=[463, 4630, 23150], ticktext=["463", "4.630", "23.150"])
-        st.plotly_chart(band(fl, 420), **STRETCH)
+        sc["grup"] = (
+            sc["scenario"]
+            .str.replace(
+                r"\s*\(\d+ chunk\)$",
+                "",
+                regex=True
+            )
+            .replace({
+                "filtresiz": "Filtresiz",
+                "kendi modulu": "Kendi modülü",
+                "modul YOK": "Modül kodu yok"
+            })
+            .str.replace(
+                "modul ",
+                "Modül ",
+                regex=False
+            )
+        )
+
+        worst = "En kötü senaryo"
+
+        pick = st.selectbox(
+            "Senaryo",
+            [worst] + list(sc["grup"].unique())
+        )
+
+        sc = (
+            sc if pick == worst
+            else sc[sc["grup"] == pick].copy()
+        )
+
+        plot = (
+            sc.groupby(
+                ["variant", "chunks"],
+                as_index=False
+            )[p95_col]
+            .max()
+            .sort_values("chunks")
+        )
+
+        plot["Boyut"] = plot["chunks"].map(
+            lambda n: f"{n:,}".replace(",", ".")
+        )
+
+        st.subheader(f"{pick} · p95 gecikmesi")
+
+        st.caption(
+            "Her grup bir veri büyüklüğünü gösterir. "
+            "Kısa sütun daha hızlı arama demektir."
+        )
+
+        fl = px.bar(
+            plot,
+            x="Boyut",
+            y=p95_col,
+            color="variant",
+            barmode="group",
+            text=p95_col,
+            color_discrete_map=DB_COLORS,
+            category_orders={
+                "variant": DB_ORDER
+            },
+            labels={
+                "Boyut": "Toplam parça sayısı",
+                p95_col: "p95 (ms)",
+                "variant": ""
+            }
+        )
+
+        fl.update_traces(
+            texttemplate="%{y:.2f}",
+            textposition="outside",
+            cliponaxis=False,
+            textfont_size=13
+        )
+
+        fl.update_xaxes(
+            type="category",
+            automargin=True
+        )
+
+        fl.update_yaxes(
+            range=[
+                0,
+                max(.1, plot[p95_col].max() * 1.22)
+            ],
+            automargin=True
+        )
+
+        fl.update_layout(
+            legend=dict(
+                orientation="h",
+                y=1.04,
+                yanchor="bottom",
+                x=0
+            ),
+            bargap=0.25,
+            bargroupgap=0.08
+        )
+
+        st.plotly_chart(
+            band(fl, 430),
+            **STRETCH
+        )
         st.caption(f"Şirket hedefi: p95 < {TARGET_P95_MS:.0f} ms. Ölçülen en kötü değer: {sc[p95_col].max():.2f} ms.")
 
         pivot = sc.groupby(["variant", "chunks"])[p95_col].max().unstack("chunks").round(2).reset_index()
         pivot.columns = ["Varyant"] + [f"{int(c):,} chunk".replace(",", ".") for c in pivot.columns[1:]]
-        st.subheader("En kötü senaryo p95 (ms)")
+        st.subheader(f"{pick} · Tablo (ms)")
         st.dataframe(pivot, **STRETCH, hide_index=True)
 
         issues = sc.groupby(["variant", "chunks"], as_index=False).agg(eksik=("short_results", "sum"), hata=("errors", "sum") if "errors" in sc.columns else ("short_results", "sum"))
@@ -348,7 +876,21 @@ with tab_scale:
             st.success("Hiçbir ölçekte eksik sonuç veya hata yok.")
 
 with tab_tables:
-    st.subheader("Temel benchmark sonuçları")
+    st.subheader("Tüm deney sonuçları")
+    st.caption(
+        "Her satır bir veritabanı ve chunk ayarının "
+        "üç tekrardan elde edilen özet sonucudur."
+    )
+    with st.expander("Tablodaki metrikler ne anlama geliyor?"):
+        for explanation in RB_METRICS.values():
+            rb_note(explanation)
+        rb_note(
+            "<strong>Chunk Size</strong> · Bir parçanın maksimum token sayısı.<br>"
+            "<strong>Overlap</strong> · Komşu parçaların ortak token sayısı.<br>"
+            "<strong>Chunk Count</strong> · Üretilen toplam parça sayısı.<br>"
+            "<strong>Embed</strong> · Metinlerin vektöre dönüştürülme süresi.<br>"
+            "<strong>p95</strong> · Sorguların %95’inin tamamlandığı süre sınırı."
+        )
     show = df.drop(columns=["Ayar"]).rename(columns={"Tasarım": "Tasarım (rec_ = kayıt bazlı)"})
     st.dataframe(show, **STRETCH, hide_index=True)
     download_buttons(df.drop(columns=["Tasarım", "Ayar"]), "benchmark_results", "t_main")

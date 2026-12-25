@@ -20,3 +20,7 @@ chroma_db/
 venv-gpu/
 .env.*
 !.env.example
+
+# Confidential company files
+ogrenci_modul_kodu.csv
+gt_alternatives.json
