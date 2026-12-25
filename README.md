@@ -4,13 +4,44 @@
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-336791)
 ![Docker](https://img.shields.io/badge/Docker-Compose-2496ED)
 ![Model](https://img.shields.io/badge/Embedding-BGE--M3-orange)
-![Status](https://img.shields.io/badge/Status-In%20Development-yellow)
+![Dashboard](https://img.shields.io/badge/Dashboard-Streamlit-red)
 
 **VTYS Projesi | Grup B-6 | SmartestQA**
 
-RagBench, farklı vektör veritabanlarının ve metin parçalama stratejilerinin bilgi getirme performansını karşılaştırmak amacıyla geliştirilen bir benchmark sistemidir.
+RagBench, metinlerin nasıl parçalandığının ve kullanılan vektör veritabanının bilgi getirme doğruluğuna, arama gecikmesine, yazma süresine ve depolama maliyetine etkisini inceleyen bir benchmark sistemidir.
 
-Proje kapsamında PGVector, Qdrant ve ChromaDB aynı veri seti, embedding modeli, soru seti ve parçalama konfigürasyonları kullanılarak değerlendirilmektedir.
+PGVector, Qdrant ve ChromaDB aynı embedding modeli ve soru seti kullanılarak karşılaştırılmıştır.
+
+## Temel bulgular
+
+| Ölçüm | Sonuç |
+|---|---:|
+| Ana veri seti | 436 kayıt |
+| Doğrulanmış soru sayısı | 80 |
+| Vektör veritabanı | 3 |
+| Parçalama tasarımı | 2 |
+| CSV konfigürasyonu | 12 |
+| CSV deney kombinasyonu | 36 |
+| En iyi birleştirilmiş Recall@5 | %67,50 |
+| En iyi kayıt bazlı Recall@5 | %97,50 |
+| Temel benchmark en kötü p95 | 1,82 ms |
+| Sentetik ölçek testi en kötü p95 | 84,01 ms |
+
+**En önemli bulgu:** Kısa ve bağımsız kayıtların ayrı dokümanlar olarak indekslenmesi, incelenen veri setinde en iyi Recall@5 değerini %67,50'den %97,50'ye yükseltmiştir.
+
+Bu sonuç 30 yüzde puanlık bir iyileşmeye karşılık gelmektedir.
+
+### Dashboard'u hızlıca çalıştırma
+
+Python ortamı hazırlandıktan sonra proje ana dizininde aşağıdaki komut çalıştırılabilir.
+
+~~~powershell
+python -m streamlit run src/dashboard.py
+~~~
+
+Temel Excel ve CSV sonuçları depoda bulunan özet dosyalardan okunur. Bu sonuçların görüntülenmesi için yeniden embedding üretilmesi veya veritabanlarının çalıştırılması gerekmez.
+
+Ek deney grafiklerinin görüntülenmesi için ilgili yerel `exports/` dosyaları gereklidir.
 
 ---
 
@@ -40,8 +71,8 @@ Proje aşağıdaki araştırma sorularını incelemektedir.
 flowchart TD
     A[Excel ve CSV kaynakları] --> B[ETL ve veri temizleme]
     B --> C[PostgreSQL source_document]
-    C --> D[Kaynak gruplandırma]
-    D --> E[6 chunk konfigürasyonu]
+    C --> D[Birleştirilmiş veya kayıt bazlı tasarım]
+    D --> E[Tasarım başına 6 chunk ayarı]
     E --> F[BAAI/bge-m3 embedding]
 
     F --> G[PGVector]
@@ -107,7 +138,24 @@ flowchart TD
 
 Excel satırları, ait oldukları çalışma sayfalarına göre birleştirilmiştir.
 
-Bu aşamada geliştirilen deney altyapısı ve önceki sonuçlar korunmaktadır.
+Excel veri seti ilk geliştirme ve demo aşamasında kullanılmıştır.
+
+Excel V2 deneyinde güncel veri aktarım yöntemleri uygulanarak performans ölçümleri tekrarlanmıştır.
+
+| Parametre | Değer |
+|---|---:|
+| Kaynak satırı | 830 |
+| Gruplandırılmış doküman | 13 |
+| Soru | 5 |
+| Toplam chunk | 1.083 |
+| Konfigürasyon | 6 |
+| Deney | 54 |
+| Ölçülen arama | 270 |
+| En yüksek Recall@5 | %70 |
+
+Sonuç dosyası `benchmark_results_excel_v2.csv` olarak saklanmaktadır.
+
+Excel ve CSV veri setleri farklı soru kümelerine ve değerlendirme yöntemlerine sahiptir. Doğruluk oranları doğrudan karşılaştırılmamalıdır.
 
 ### 4.2. CSV — Ana deney
 
@@ -129,24 +177,41 @@ Her chunk içerisinde orijinal kaynak kimlikleri ve karakter konumları metadata
 
 ---
 
-## 5. Chunk konfigürasyonları
+## 5. Parçalama tasarımları ve konfigürasyonlar
 
-| Konfigürasyon | Token | Overlap | CSV chunk sayısı |
-|---|---:|---:|---:|
-| `chunks_200_nov` | 200 | 0 | 134 |
-| `chunks_200_ov` | 200 | 20 | 148 |
-| `chunks_500_nov` | 500 | 0 | 55 |
-| `chunks_500_ov` | 500 | 50 | 60 |
-| `chunks_1000_nov` | 1000 | 0 | 28 |
-| `chunks_1000_ov` | 1000 | 100 | 30 |
-| **Toplam** | | | **455** |
+CSV veri seti iki farklı yöntemle indekslenmiştir.
 
-- `nov` overlap kullanılmayan konfigürasyonları ifade eder.
-- `ov` %10 overlap kullanılan konfigürasyonları ifade eder.
-- Güncel CSV koleksiyonları `csv_v2_` ön ekini kullanır.
-- Beklenen chunk sayıları kaynak metinlerden dinamik olarak hesaplanır.
+### 5.1. Birleştirilmiş tasarım
 
-Mevcut veri setinde üç veritabanı için toplam 1.365 vektör kaydı bulunmaktadır.
+Aynı türdeki kayıtlar tek bir uzun metinde birleştirilir. Daha sonra bu metin belirlenen token sınırlarına göre parçalara ayrılır.
+
+Bir parça birden fazla kaydın içeriğini taşıyabilir. Bir kaydın cevabı da iki farklı parçaya bölünebilir.
+
+### 5.2. Kayıt bazlı tasarım
+
+Her kayıt ayrı bir doküman olarak değerlendirilir. Kısa kayıtlar olduğu gibi korunur. Yalnızca token sınırını aşan kayıtlar bölünür.
+
+Bu yöntem, bağımsız gereksinimlerin ve test kayıtlarının kendi bağlamlarını korumasını sağlar.
+
+### 5.3. Chunk konfigürasyonları
+
+| Birleştirilmiş ID | Kayıt bazlı ID | Token | Overlap | Birleştirilmiş chunk | Kayıt bazlı chunk |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 7 | 200 | 0 | 134 | 463 |
+| 2 | 8 | 200 | 20 | 148 | 465 |
+| 3 | 9 | 500 | 0 | 55 | 443 |
+| 4 | 10 | 500 | 50 | 60 | 443 |
+| 5 | 11 | 1000 | 0 | 28 | 438 |
+| 6 | 12 | 1000 | 100 | 30 | 438 |
+| | | | **Toplam** | **455** | **2.690** |
+
+- `nov` örtüşme kullanılmayan ayarları ifade eder.
+- `ov` %10 örtüşme kullanılan ayarları ifade eder.
+- Birleştirilmiş koleksiyonlar `csv_v2_chunks_` ön ekini kullanır.
+- Kayıt bazlı koleksiyonlar `csv_v2_rec_chunks_` ön ekini kullanır.
+- Chunk sayıları kaynak metinlerin uzunluğuna bağlıdır.
+
+Birleştirilmiş tasarımın senkronizasyon altyapısında 455 chunk için üç veritabanında toplam 1.365 takip kaydı bulunmaktadır.
 
 ---
 
@@ -164,99 +229,158 @@ Ana benchmark kapsamında 80 soru hazırlanmıştır.
 
 Her soru için ilgili kaynak kimliği ve cevabın bulunduğu metin tutulmaktadır.
 
-Altı farklı parçalama konfigürasyonunda toplam 480 soru-konfigürasyon eşleştirmesi yapılmaktadır.
+### Ground Truth doğrulaması
 
-Cevabın birden fazla parçaya bölünmesi halinde en yüksek karakter kapsamına sahip parçalar doğru kabul edilmektedir.
+Şirket tarafından 80 sorunun tamamının temel doğru cevap eşleşmeleri doğrulanmıştır. Ayrıca 34 soruda başka kayıtların da doğru cevabı içerdiği bildirilmiştir.
 
-Ground Truth eşleştirmelerinin proje ortağı tarafından doğrulanması beklenmektedir.
+Değerlendirmede üç farklı kabul ölçütü kullanılmaktadır.
+
+| Ölçüt | Açıklama |
+|---|---|
+| Sıkı | Başlangıçta belirlenen doğru kayıt kabul edilir. |
+| Şirket onaylı | Şirket tarafından doğrulanan alternatif doğru kayıtlar da kabul edilir. |
+| Kısmi | Cevabın bir bölümünü içeren kayıtlar da değerlendirmeye alınır. |
+
+Temel benchmark sonuçlarında sıkı ölçüt kullanılmıştır.
+
+Birleştirilmiş tasarımda cevap birden fazla parçaya bölündüğünde karakter kapsamı üzerinden doğru parça eşleştirmesi yapılmaktadır.
+
+Alternatif cevapların yeniden değerlendirilmesi `src/rescore_alt_gold.py` üzerinden gerçekleştirilir.
+
+Şirkete ait alternatif cevap dosyaları GitHub deposunda paylaşılmamaktadır.
 
 ---
 
 ## 7. Benchmark metodolojisi
 
-| Parametre | Değer |
-|---|---:|
-| Vektör veritabanı | 3 |
-| Chunk konfigürasyonu | 6 |
-| Kombinasyon | 18 |
-| Tekrar sayısı | 3 |
-| Soru sayısı | 80 |
-| Isınma sorgusu | 5 |
-| Toplam deney | 54 |
-| Ölçülen arama | 4.320 |
-| Kaydedilen sonuç | 21.600 |
+| Parametre | Birleştirilmiş | Kayıt bazlı | Toplam |
+|---|---:|---:|---:|
+| Konfigürasyon | 6 | 6 | 12 |
+| Veritabanı | 3 | 3 | 3 farklı DB |
+| Kombinasyon | 18 | 18 | 36 |
+| Tekrar | 3 | 3 | 3 |
+| Soru | 80 | 80 | 80 farklı soru |
+| Deney | 54 | 54 | 108 |
+| Ölçülen arama | 4.320 | 4.320 | 8.640 |
 
-Deneylerde aynı soru embedding'leri üç veritabanı için kullanılmaktadır.
+Toplamlar iki CSV tasarımının deney planını ifade eder. Excel ve ek performans deneyleri bu sayılara dahil değildir.
 
-Her tekrarda soru sırası kontrollü olarak karıştırılmakta ve veritabanı çalışma sırası değiştirilmektedir.
+Her sorguda en yakın beş sonuç istenir. Embedding üretimi yerel BGE-M3 modeli ile gerçekleştirilir.
 
 ### Ölçülen metrikler
 
-- Precision@5
-- Recall@5
-- MRR@5
-- Ortalama arama gecikmesi
-- p95 arama gecikmesi
-- Minimum ve maksimum gecikme
-- Embedding üretim süresi
-- Vektör yazma süresi
-- Depolama alanı
+| Metrik | Açıklama | Tercih |
+|---|---|---|
+| Recall@5 | İlk beş sonuç içinde doğru cevabı bulan soruların oranı | Yüksek |
+| Precision@5 | İlk beş sonuç içindeki ilgili parçaların oranı | Yüksek |
+| MRR@5 | İlk doğru sonucun sırasının tersinin sorgular üzerindeki ortalaması | Yüksek |
+| Ortalama gecikme | Bir aramanın ortalama tamamlanma süresi | Düşük |
+| p95 gecikme | Aramaların %95'inin tamamlandığı süre eşiği | Düşük |
+| Yazma süresi | Vektörlerin veritabanına aktarılma süresi | Düşük |
+| Embedding süresi | Metinlerin vektöre dönüştürülme süresi | Düşük |
+| Depolama | Ölçülen tablo, indeks veya koleksiyon alanı | Düşük |
 
-Recall@5 adıyla raporlanan ölçüm, ilk beş sonuç arasında en az bir doğru parça bulunan soruların oranıdır. Bu tanım Hit Rate@5 ile eşdeğerdir.
+CSV benchmark içerisinde Recall@5 olarak raporlanan ölçüm, en az bir doğru sonuç bulunmasına dayanan Hit Rate@5 tanımıyla eşdeğerdir.
 
-Metrikler SQL üzerinden hesaplanmakta ve Python tarafında doğrulanmaktadır.
+Arama gecikmesi, önceden üretilmiş sorgu vektörü ile yapılan aramayı kapsar. Uçtan uca bir dil modeli cevap üretim süresi değildir.
 
 ---
 
 ## 8. Ana deney sonuçları
 
-Aşağıdaki sonuçlar 436 kaynak kaydı, 80 soru ve üç tekrar kullanılan başlangıç deneyine aittir.
+### 8.1. Tasarımların karşılaştırılması
 
-| Chunk | Recall@5 | MRR@5 | PGVector p95 | Qdrant p95 | ChromaDB p95 |
-|---|---:|---:|---:|---:|---:|
-| 200 nov | **%67,50** | **0,5140** | 48,710 ms | 32,580 ms | 3,717 ms |
-| 200 ov | %62,50 | 0,4462 | 47,937 ms | 32,707 ms | 3,610 ms |
-| 500 nov | %63,75 | 0,4000 | 48,400 ms | 32,297 ms | 3,580 ms |
-| 500 ov | %51,25 | 0,3856 | 47,717 ms | 30,677 ms | 3,530 ms |
-| 1000 nov | %50,00 | 0,3252 | 48,463 ms | 32,237 ms | 3,553 ms |
-| 1000 ov | %45,00 | 0,3019 | 48,553 ms | 32,827 ms | 3,507 ms |
+Aşağıdaki tablo her ayar için üç veritabanının ortalama Recall@5 değerlerini göstermektedir.
 
-Tablodaki p95 değerleri üç tekrarın p95 ölçümlerinin ortalamasıdır.
+| Token | Overlap | Birleştirilmiş | Kayıt bazlı |
+|---:|---:|---:|---:|
+| 200 | 0 | %67,50 | %97,50 |
+| 200 | 20 | %62,50 | %96,25 |
+| 500 | 0 | %63,75 | %97,50 |
+| 500 | 50 | %51,25 | %97,50 |
+| 1000 | 0 | %50,00 | %97,50 |
+| 1000 | 100 | %45,00 | %97,08 |
 
-### Temel bulgular
+### 8.2. Şirket hedefleri
 
-- En yüksek Recall@5 değeri 200 token ve overlapsiz konfigürasyonda elde edilmiştir.
-- Üç veritabanında aynı Recall@5 ve MRR@5 değerleri gözlemlenmiştir.
-- Bu deney ortamında en düşük arama gecikmesi ChromaDB'de ölçülmüştür.
-- p95 gecikme hedefi karşılanmıştır.
-- Recall@5 hedefi henüz karşılanmamıştır.
+| Hedef | Ölçüm | Durum |
+|---|---|---|
+| Recall@5 ≥ %80 — Birleştirilmiş | 0/18 kombinasyon | Sağlanamadı |
+| Recall@5 ≥ %80 — Kayıt bazlı | 18/18 kombinasyon | Sağlandı |
+| p95 < 300 ms | En yüksek 1,82 ms | Sağlandı |
 
-ChromaDB yerel gömülü modda, PostgreSQL ve Qdrant ise Docker servisleri üzerinden çalışmaktadır. Bağlantı mimarilerindeki farklılıklar gecikme sonuçlarını etkileyebilir.
+### 8.3. Veritabanı karşılaştırması
 
-### Yazma performansı
+Kayıt bazlı tasarımın altı konfigürasyonu üzerinden hesaplanan değerler aşağıdadır.
 
-Altı konfigürasyonun toplam yazma sürelerinin üç tekrardaki ortalamaları aşağıda verilmiştir.
+| Veritabanı | Ort. arama (ms) | En yüksek p95 (ms) | Ort. yazma (sn) | Ort. Recall@5 |
+|---|---:|---:|---:|---:|
+| PGVector | 0,715 | 1,190 | 0,502 | %97,29 |
+| Qdrant | 1,060 | 1,340 | 0,190 | %97,08 |
+| ChromaDB | 1,390 | 1,720 | 1,660 | %97,29 |
 
-| Yöntem | Ortalama süre |
+### 8.4. Alternatif doğru cevapların etkisi
+
+Birleştirilmiş tasarımın en iyi Recall@5 sonucu, kullanılan kabul ölçütüne göre değişmektedir.
+
+| Değerlendirme ölçütü | En iyi sonuç |
 |---|---:|
-| PGVector tek tek INSERT | 21,1485 sn |
-| PGVector toplu INSERT | 0,8106 sn |
-| Qdrant | 0,4469 sn |
-| ChromaDB | 1,7931 sn |
+| Sıkı | %67,50 |
+| Şirket onaylı alternatifler | %77,50 |
+| Kısmi kayıtlar dahil | %82,50 |
 
-PGVector toplu yazma işleminde yaklaşık 26,09 kat hızlanma ölçülmüştür.
+Kayıt bazlı tasarım sıkı ölçütte dahi %80 hedefini karşılamaktadır. Kısmi kayıtların dahil edildiği sonuçlar ayrı bir analiz olarak değerlendirilmelidir.
 
-### Depolama ölçümleri
+### 8.5. Performans optimizasyonları
 
-| Veritabanı | Ölçülen alan |
-|---|---:|
-| PGVector | 8,2188 MiB |
-| Qdrant | 8,1797 MiB |
-| ChromaDB | 24,2877 MiB |
+| Sistem | Uygulanan yöntem |
+|---|---|
+| PGVector | Toplu yazma ve binary sorgu vektörü aktarımı |
+| Qdrant | Arama işlemlerinde gRPC |
+| ChromaDB | Yerel kalıcı koleksiyonlar |
 
-PGVector tablo ve indeks toplamı, Qdrant ayrılmış fiziksel disk alanı ve ChromaDB koleksiyon dosyalarının görünen boyutları kullanılmıştır.
+PGVector için gerçekleştirilen ayrı yazma deneyinde toplu aktarım, tek tek INSERT yöntemine göre yaklaşık 26 kat hızlanma sağlamıştır.
 
-Ölçüm kapsamları farklı olduğu için bu değerler doğrudan depolama verimliliği sıralaması olarak yorumlanmamalıdır.
+Excel V2 arama testinde Qdrant gRPC aktarımı, REST yöntemine göre yaklaşık 4,5 kat hızlanmıştır.
+
+Bu hızlanma oranları ilgili kontrollü deneylere aittir ve farklı sistemlere doğrudan genellenemez.
+
+### 8.6. Depolama ölçümleri
+
+Depolama değerleri veritabanlarının farklı fiziksel depolama yöntemlerinden, indekslerinden, günlük dosyalarından ve ortak metadata alanlarından etkilenebilir.
+
+Özellikle Qdrant için görünen dosya boyutu ile fiziksel olarak ayrılmış disk alanı farklı olabilir. ChromaDB ortak SQLite dosyası nedeniyle koleksiyon bazlı ölçümlerde ek sınırlamalara sahiptir.
+
+### 8.7. Modül filtresi deneyi
+
+Veri setinde tek proje bulunduğu için proje filtresine alternatif olarak M01–M20 modül kodları kullanılmıştır.
+
+- Kayıt bazlı 200 token, 0 overlap konfigürasyonu kullanılmıştır.
+- Filtreli ve filtresiz arama sonuçları karşılaştırılmıştır.
+- PGVector iterative scan seçeneği ayrıca değerlendirilmiştir.
+- Genel karşılaştırmada en yüksek p95 gecikmesi 5,96 ms olarak ölçülmüştür.
+- Qdrant M06 filtresinde 240 sorguda beklenenden az sonuç gözlemlenmiştir.
+
+Deney betiği `src/benchmark_module_filter.py` dosyasıdır.
+
+### 8.8. Sentetik ölçek testi
+
+463 chunk içeren koleksiyon kontrollü şekilde çoğaltılarak daha büyük veri hacimlerindeki arama davranışı incelenmiştir.
+
+| Varyant | 463 chunk | 4.630 chunk | 23.150 chunk |
+|---|---:|---:|---:|
+| PGVector | 2,22 ms | 13,61 ms | 52,03 ms |
+| PGVector iterative | 2,39 ms | 13,38 ms | 21,90 ms |
+| Qdrant | 4,50 ms | 2,82 ms | 2,42 ms |
+| ChromaDB | 35,01 ms | 49,24 ms | 84,01 ms |
+
+Tablo her ölçekte gözlemlenen en kötü p95 değerlerini göstermektedir.
+
+En büyük ölçekte ChromaDB filtreli sorgularında 6 hata gözlemlenmiştir. Gecikme hedefinin sağlanması tüm sorguların hatasız tamamlandığı anlamına gelmez.
+
+Sentetik çoğaltma yalnızca gecikme ve hata davranışını incelemek için kullanılmıştır. Bu deneyden gerçek veri çeşitliliğine ilişkin doğruluk sonucu çıkarılmamaktadır.
+
+Deney betiği `src/benchmark_scale.py` dosyasıdır.
 
 ---
 
@@ -338,6 +462,13 @@ ragbench/
 │   ├── vector_dbs.py           # Vektör DB bağlantıları
 │   ├── index_csv.py            # CSV indeksleme
 │   ├── gold_chunks.py          # Ground Truth eşleştirme
+│   ├── benchmark_record.py     # Kayıt bazlı benchmark
+│   ├── benchmark_excel_v2.py   # Güncel Excel deneyi
+│   ├── benchmark_scale.py      # Ölçek deneyleri
+│   ├── benchmark_module_filter.py
+│   ├── rescore_alt_gold.py     # Alternatif cevaplar
+│   ├── check_data_cleanliness.py
+│   ├── export_results_csv.py
 │   ├── benchmark_csv.py        # Ana benchmark
 │   ├── benchmark_search.py     # Arama ve uygunluk kontrolü
 │   ├── benchmark_writes.py     # Yazma performansı
@@ -353,6 +484,8 @@ ragbench/
 │   ├── cli.py                  # Komut satırı arayüzü
 │   ├── dashboard.py            # Streamlit paneli
 │   └── notifications.py        # Bildirimler
+├── benchmark_results.csv
+├── benchmark_results_excel_v2.csv
 ├── .env.example
 ├── .gitignore
 ├── docker-compose.yml
@@ -394,7 +527,7 @@ python -m pip install -r requirements.txt
 ### 11.4. Ortam değişkenleri
 
 ~~~powershell
-Copy-Item .env.example .env
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
 notepad .env
 ~~~
 
@@ -537,7 +670,7 @@ python -u src/cli.py sync --check
 python -u src/benchmark_search.py
 ~~~
 
-### 11.15. Ana benchmark
+### 11.15. Birleştirilmiş CSV benchmark
 
 ~~~powershell
 python -u src/benchmark_csv.py
@@ -546,6 +679,54 @@ python -u src/benchmark_csv.py
 Deneyler PostgreSQL içerisindeki `experiment` ve `result` tablolarına kaydedilir.
 
 CSV çıktıları `exports/` dizinine oluşturulur.
+
+---
+
+### 11.16. Kayıt bazlı benchmark
+
+Gerekli yerel veriler ve veritabanı altyapısı hazırlandıktan sonra kayıt bazlı deney aşağıdaki komutla çalıştırılır.
+
+~~~powershell
+python -u src/benchmark_record.py
+~~~
+
+Deney betikleri veritabanlarına kayıt yazabilir. Mevcut deneylerin korunması gerekiyorsa çalıştırmadan önce yedek alınmalıdır.
+
+### 11.17. Dashboard
+
+~~~powershell
+python -m streamlit run src/dashboard.py
+~~~
+
+Panel varsayılan olarak `http://localhost:8501` adresinde açılır.
+
+| Sekme | İçerik |
+|---|---|
+| Özet | Şirket hedefleri ve en iyi sonuçlar |
+| Tasarım karşılaştırması | Birleştirilmiş ve kayıt bazlı tasarım |
+| Veritabanı karşılaştırması | Arama, yazma, doğruluk ve depolama |
+| Modül filtresi | Filtreli ve filtresiz arama |
+| Ölçek testi | Artan veri hacminin gecikmeye etkisi |
+| Tablolar | Deney sonuçları ve dışa aktarma |
+
+Yan menüden veri seti ve veritabanı seçimi yapılabilir. İlk demo veri seti ayrı bir görünümde sunulmaktadır.
+
+Sonuçlar CSV, XLSX, JSON ve XML biçimlerinde dışa aktarılabilir.
+
+#### Dashboard veri kaynakları
+
+| Dosya | Kullanım |
+|---|---|
+| `benchmark_results.csv` | Ana CSV deneyleri |
+| `benchmark_results_excel_v2.csv` | Excel V2 deneyleri |
+| `exports/rescore_alt_gold_*.csv` | Alternatif doğru cevaplar |
+| `exports/module_filter_*.csv` | Modül filtresi |
+| `exports/scale_benchmark_*.csv` | Ölçek testleri |
+
+Dashboard ek deneyler için eşleşen en güncel dosyayı okur. Bu dosyalar bulunmadığında ilgili bölümlerde bilgilendirme mesajı gösterilir.
+
+> [!IMPORTANT]
+> `src/export_results_csv.py` PostgreSQL'deki deneylerden ana sonuç dosyasını yeniden oluşturur. Yerel veritabanında tüm deneyler bulunmuyorsa mevcut sonuç dosyasının üzerine eksik sonuçlar yazılabilir. Hazır dashboard'u görüntülemek için bu komut gerekli değildir.
 
 ---
 
@@ -564,7 +745,13 @@ CSV çıktıları `exports/` dizinine oluşturulur.
 | Sync uygulama | `python src/cli.py sync --apply` |
 | Tarih filtreli kontrol | `python src/cli.py sync --since 2026-11-30 --check` |
 | Excel sync durumu | `python src/cli.py sync --excel` |
-| Excel dashboard | `streamlit run src/dashboard.py` |
+| Dashboard | `python -m streamlit run src/dashboard.py` |
+| Kayıt bazlı deney | `python src/benchmark_record.py` |
+| Excel V2 deneyi | `python src/benchmark_excel_v2.py` |
+| Veri temizliği kontrolü | `python src/check_data_cleanliness.py` |
+| Alternatif cevap analizi | `python src/rescore_alt_gold.py` |
+| Modül filtresi | `python src/benchmark_module_filter.py` |
+| Ölçek testi | `python src/benchmark_scale.py` |
 
 `--since` seçeneği Türkiye saatine göre değerlendirilir. Bekleyen sync kayıtları ayrıca kapsama alınır.
 
@@ -585,47 +772,52 @@ Aşağıdaki dosyalar ve dizinler GitHub deposuna dahil edilmemektedir.
 
 Veri paylaşımı yalnızca yetkili ekip üyeleri arasında gerçekleştirilmelidir.
 
+- `ogrenci_modul_kodu.csv` ve `gt_alternatives.json` dosyaları GitHub'a yüklenmemelidir.
+- Embedding işlemleri yerel ortamda gerçekleştirilir.
+- Raporlarda ham şirket metinleri paylaşılmaz.
+- Örnekler gerektiğinde kısa ve maskelenmiş şekilde kullanılır.
+- Şirket verileri proje dönemi sonunda belirlenen saklama kurallarına göre silinmelidir.
+
 ---
 
 ## 14. Geliştirme durumu
 
 | Özellik | Durum |
 |---|---|
-| Excel veri aktarımı | Tamamlandı |
-| CSV veri aktarımı | Tamamlandı |
-| Token tabanlı chunking | Tamamlandı |
-| BGE-M3 embedding | Tamamlandı |
-| Üç vektör veritabanı | Tamamlandı |
-| HNSW konfigürasyonu | Tamamlandı |
-| Dinamik chunk sayıları | Tamamlandı |
-| Ground Truth teknik eşleştirmesi | Tamamlandı |
-| SQL metrik hesaplamaları | Tamamlandı |
-| Üç tekrarlı benchmark | Tamamlandı |
-| Yazma performansı ölçümü | Tamamlandı |
-| Depolama ölçümü | Tamamlandı |
-| Artımlı senkronizasyon | Tamamlandı |
+| Excel ve CSV veri aktarımı | Tamamlandı |
+| İki farklı parçalama tasarımı | Tamamlandı |
+| 12 CSV konfigürasyonu | Tamamlandı |
+| Yerel BGE-M3 embedding | Tamamlandı |
+| PGVector, Qdrant ve ChromaDB | Tamamlandı |
+| Ground Truth şirket doğrulaması | Tamamlandı |
+| SQL ve Python metrik hesaplamaları | Tamamlandı |
+| Temel benchmark deneyleri | Tamamlandı |
+| Binary ve gRPC optimizasyonları | Tamamlandı |
+| Yazma performansı deneyleri | Tamamlandı |
+| Depolama ölçümleri | Tamamlandı |
+| Birleştirilmiş tasarım senkronizasyonu | Tamamlandı |
 | Trigger ve mantıksal silme | Tamamlandı |
 | ERR-02 hata yönetimi | Tamamlandı |
 | Eski indeks etkisi deneyi | Tamamlandı |
-| CLI sync entegrasyonu | Tamamlandı |
-| Ground Truth şirket doğrulaması | Beklemede |
-| CSV dashboard entegrasyonu | Devam ediyor |
-| CSV raporlama ve dışa aktarım | Devam ediyor |
-| İndeksleme ve depolama metriklerinin deney kayıtlarına bağlanması | Devam ediyor |
-| Nihai rapor ve sunum | Devam ediyor |
+| Modül filtresi | Tamamlandı |
+| Sentetik ölçek testi | Tamamlandı |
+| Dashboard ve dışa aktarım | Tamamlandı |
+| Nihai rapor ve sunum | Hazırlık aşamasında |
 
 ---
 
 ## 15. Bilinen kısıtlar
 
-- Veri seti 436 kaynak kaydından oluşmaktadır.
-- Ölçümler yerel bilgisayar ve CPU ortamında gerçekleştirilmiştir.
-- Performans sonuçları donanım ve bağlantı mimarisine bağlıdır.
-- Ground Truth setinin proje ortağı tarafından doğrulanması beklenmektedir.
-- Mevcut Recall@5 değeri %80 hedefinin altındadır.
-- Eski indeks deneyi kontrollü simülasyon kullanmaktadır.
-- Streamlit dashboard ve bazı CLI komutları önceki Excel deney altyapısını kullanmaktadır.
-- CSV deneyleri için bu dokümanda belirtilen doğrudan Python komutları kullanılmalıdır.
+- Ana veri seti 436 kayıt ve 80 sorudan oluşmaktadır.
+- Excel ön çalışmasında yalnızca 5 soru bulunmaktadır.
+- Şirketin test artığı olarak bildirdiği 116 REQ kaydı ana indekste korunmuştur.
+- Birleştirilmiş tasarım sıkı ölçütte %80 Recall@5 hedefini sağlayamamıştır.
+- Kayıt bazlı tasarımın başarısı veri setindeki kısa ve bağımsız kayıtların yapısıyla ilişkilidir.
+- Performans ölçümleri donanım, bağlantı protokolü ve çalışma ortamına bağlıdır.
+- Modül filtresi gerçek çok projeli bir ortamın tüm özelliklerini temsil etmez.
+- Sentetik ölçek testinde gerçek veri çeşitliliği artırılmamıştır.
+- Qdrant modül filtresinde eksik sonuçlar, ChromaDB ölçek testinde sorgu hataları gözlemlenmiştir.
+- Yerel deney dosyaları gizlilik nedeniyle GitHub deposuna dahil edilmemektedir.
 - Tamamen boş bir bilgisayarda kurulumun uçtan uca doğrulanması henüz tamamlanmamıştır.
 
 ---

@@ -259,11 +259,14 @@ def cmd_queries(args):
 
 
 def cmd_index(args):
-    """Belirtilen ayar ve veritabanları için indeksleme/benchmark hattını çalıştırır."""
-    print(f"[INFO] İndeksleme başlatılıyor -> config={args.config}, db={args.db}")
-    res = subprocess.run([sys.executable, str(ROOT_DIR / "src" / "runner.py")], cwd=ROOT_DIR)
+    """CSV verisini 6 chunk ayarı ve 3 vektör DB için indeksler (FR-04, DBR-13)."""
+    print("[INFO] CSV indeksleme başlatılıyor (tüm ayarlar ve veritabanları; --config/--db şimdilik yok sayılır)")
+    res = subprocess.run(
+        [sys.executable, "-u", str(ROOT_DIR / "src" / "index_csv.py")],
+        cwd=ROOT_DIR,
+    )
     if res.returncode == 0:
-        print("[OK] İndeksleme ve benchmark tamamlandı.")
+        print("[OK] İndeksleme tamamlandı.")
     else:
         sys.exit(res.returncode)
 
@@ -357,13 +360,16 @@ def cmd_sync(args):
 
 
 def cmd_run(args):
-    """Deneyi çalıştırır (FR-05, FR-07)."""
-    print(f"[INFO] Deney başlatılıyor -> config={args.config}, db={args.db}, k={args.k}")
-    res = subprocess.run([sys.executable, str(ROOT_DIR / "src" / "runner.py")], cwd=ROOT_DIR)
-    if res.returncode == 0:
-        print("[OK] Deney tamamlandı. Sonuçlar benchmark_results.csv dosyasına yazıldı.")
-    else:
-        sys.exit(res.returncode)
+    """CSV benchmark deneyini çalıştırır ve sonuç özetini üretir (FR-05, FR-07)."""
+    print("[INFO] CSV benchmark başlatılıyor (3 vektör DB x 6 chunk ayarı x 3 tekrar x 80 soru)")
+    for script in ("benchmark_csv.py", "export_results_csv.py"):
+        res = subprocess.run(
+            [sys.executable, "-u", str(ROOT_DIR / "src" / script)],
+            cwd=ROOT_DIR,
+        )
+        if res.returncode != 0:
+            sys.exit(res.returncode)
+    print("[OK] Deney tamamlandı. Sonuçlar PostgreSQL experiment/result tablolarına ve benchmark_results.csv dosyasına yazıldı.")
 
 
 def cmd_export(args):
@@ -404,20 +410,14 @@ def cmd_export(args):
 
 
 def cmd_report(args):
-    """Özet raporu ekrana basar ve (SMTP ayarlıysa) e-posta gönderir (INT-01)."""
-    import pandas as pd
-
+    """Özet raporu ekrana basar ve SMTP ayarlıysa e-posta gönderir (INT-01)."""
     recipient = args.notify
     print(f"[INFO] Rapor hazırlanıyor -> alıcı: {recipient}")
-    if RESULTS_CSV.exists():
-        df = pd.read_csv(RESULTS_CSV)
-        best_mrr = df["MRR"].max()
-        print(f"[ÖZET] Toplam satır: {len(df)} | En yüksek MRR: {best_mrr}")
-    smtp_host = os.getenv("SMTP_HOST")
-    if not smtp_host:
-        print("[NOT] SMTP ortam değişkenleri tanımlı değil (SMTP_HOST, SMTP_USER, SMTP_PASS). Adım 4'te otomatik e-posta bağlantısını ekleyeceğiz.")
+    if __package__:
+        from .notifications import send_report_email
     else:
-        print(f"[OK] E-posta gönderimi için hazır: {smtp_host} -> {recipient}")
+        from notifications import send_report_email
+    send_report_email(recipient)
 
 
 def build_parser():
