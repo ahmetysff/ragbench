@@ -818,7 +818,7 @@ Veri paylaşımı yalnızca yetkili ekip üyeleri arasında gerçekleştirilmeli
 - Sentetik ölçek testinde gerçek veri çeşitliliği artırılmamıştır.
 - Qdrant modül filtresinde eksik sonuçlar, ChromaDB ölçek testinde sorgu hataları gözlemlenmiştir.
 - Yerel deney dosyaları gizlilik nedeniyle GitHub deposuna dahil edilmemektedir.
-- Tamamen boş bir bilgisayarda kurulumun uçtan uca doğrulanması henüz tamamlanmamıştır.
+- Temiz bir sistem ortamında kurulum sürecinin uçtan uca doğrulanması henüz tamamlanmamıştır.
 
 ---
 
